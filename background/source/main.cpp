@@ -84,6 +84,9 @@ int run() {
         std::fputs("CloudTune NX background ready; protocol 1\n", f); std::fclose(f);
     }
     ncmStartupRecord("ready", 0);
+    // Keep the IPC server thread above the audio worker (49) and downloader (55)
+    // so status polls and track-switch commands never starve on Switch Core 3.
+    svcSetThreadPriority(CUR_THREAD_HANDLE, 44);
     for (;;) {
         Result r = ncmIpcServerProcess(&server, dispatch, rt.get());
         if (R_FAILED(r) && r != KERNELRESULT(ConnectionClosed)) svcSleepThread(10000000);

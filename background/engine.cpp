@@ -147,14 +147,15 @@ class AudioSink {
         return device_ ? SDL_GetQueuedAudioSize(device_) * 1000 / (SampleRate * 4) : 0;
 #endif
     }
+    bool isOpen() const { return active_; }
     uint32_t error() const { return error_; }
 
   private:
     bool active_ = false;
     uint32_t error_ = 0;
 #ifdef __SWITCH__
-    std::array<AudioOutBuffer, 6> buffers_{};
-    std::array<bool, 6> busy_{};
+    std::array<AudioOutBuffer, 12> buffers_{};
+    std::array<bool, 12> busy_{};
     void *storage_ = nullptr;
 #else
     SDL_AudioDeviceID device_ = 0;
@@ -196,7 +197,7 @@ struct Engine::Impl {
     unsigned outputAttempts = 0;
     bool decoderOpen = false, paused = false, preview = false, managedCache = false, diagnostics = false;
     bool havePair = false, reachedEnd = false, externalMode = false, externalPaused = false;
-    bool resumeMusic = false, recoveringOutput = false;
+    bool resumeMusic = false, recoveringOutput = false, cacheWritePending = false, cacheLastWrite = false;
     std::string currentPath, activeQuality = "standard", activeSession;
     Clock::time_point nextDiagnostic{}, nextOutputRetry{}, healthyOutputSince{};
     std::array<int16_t, 8192> decoded{};
@@ -314,6 +315,7 @@ struct Engine::Impl {
         input = nullptr;
         if (!keepOutput) sink.close();
         havePair = reachedEnd = false;
+        cacheWritePending = cacheLastWrite = false;
         decodedCount = decodedPosition = 0; producedFrames = cursor = 0; phase = 0; seekBase = 0;
         if (config.release_unused_memory) config.release_unused_memory();
     }
@@ -333,12 +335,14 @@ struct Engine::Impl {
         std::lock_guard<std::mutex> lock(self->cacheMutex);
         if (self->cacheError) return 0;
         errno = 0;
-        if (std::fseek(self->input, static_cast<long>(self->downloaded.load()), SEEK_SET) != 0) {
+        if (!self->cacheLastWrite &&
+            std::fseek(self->input, static_cast<long>(self->downloaded.load()), SEEK_SET) != 0) {
             self->cacheFailure("seek"); return 0;
         }
         const size_t written = std::fwrite(data, 1, bytes, self->input);
         if (written != bytes) { self->cacheFailure("write"); return 0; }
-        if (std::fflush(self->input) != 0) { self->cacheFailure("flush"); return 0; }
+        self->cacheLastWrite = true;
+        self->cacheWritePending = true;
         self->downloaded.fetch_add(written);
         self->dataCv.notify_all();
         return written;
@@ -418,7 +422,12 @@ struct Engine::Impl {
         std::lock_guard<std::mutex> lock(s->cacheMutex);
         if (s->cacheError) return 0;
         errno = 0; clearerr(s->input);
+        if (s->cacheWritePending) {
+            if (std::fflush(s->input) != 0) { s->cacheFailure("flush"); return 0; }
+            s->cacheWritePending = false;
+        }
         if (std::fseek(s->input, static_cast<long>(s->cursor), SEEK_SET) != 0) { s->cacheFailure("seek"); return 0; }
+        s->cacheLastWrite = false;
         const size_t got = std::fread(dst, 1, count, s->input);
         if (got != count) { s->cacheFailure("read"); return 0; }
         s->cursor += got;
@@ -468,8 +477,9 @@ struct Engine::Impl {
         return url;
     }
     void waitInitialDownload() {
-        while (running && !interrupt && !cacheError && !downloadDone && downloaded < 32768)
-            waitData(32768);
+        constexpr uint64_t kPrebufferBytes = 131072; // 128 KiB (~3-4s MP3 runway before playback)
+        while (running && !interrupt && !cacheError && !downloadDone && downloaded < kPrebufferBytes)
+            waitData(kPrebufferBytes);
     }
     bool beginTrack(uint32_t index, bool retryInvalidCache = true, bool keepOutput = false) {
         closeTrack(keepOutput);
@@ -556,8 +566,8 @@ struct Engine::Impl {
                 opened = decoder.open(readStream, seekStream, tellStream, this);
             }
         }
-        if (!opened && decoder.resource_limited() && keepOutput && !cacheError && !downloadError &&
-            running && !interrupt) {
+        if (!opened && decoder.resource_limited() && keepOutput && sink.isOpen() && !cacheError &&
+            !downloadError && running && !interrupt) {
             const auto deadline = Clock::now() + 5s;
             while (running && !interrupt && sink.queuedMs() && !sink.error() && Clock::now() < deadline) {
                 sink.canWrite(); std::this_thread::sleep_for(4ms);
@@ -704,7 +714,7 @@ struct Engine::Impl {
             copyText(snapshot.message, "Select a song in the app");
             return true;
         }
-        return beginTrack(index);
+        return beginTrack(index, true, true);
     }
     bool advance(bool manual, bool previous = false, bool keepOutput = false) {
         auto s = getStatus();
@@ -843,10 +853,10 @@ struct Engine::Impl {
             break;
         }
         case NcmCommand_LoadQueue: resumeMusic = false; loadQueue(arg); break;
-        case NcmCommand_Next: failures = 0; advance(true); break;
+        case NcmCommand_Next: failures = 0; advance(true, false, true); break;
         case NcmCommand_Previous:
-            if (getStatus().position_ms > 3000) beginTrack(getStatus().queue_index);
-            else { failures = 0; advance(true, true); }
+            if (getStatus().position_ms > 3000) beginTrack(getStatus().queue_index, true, true);
+            else { failures = 0; advance(true, true, true); }
             break;
         case NcmCommand_Stop: closeTrack(); sink.close(); state(NcmPlayback_Stopped, "Stopped"); break;
         case NcmCommand_PlayPause: case NcmCommand_Play: case NcmCommand_Pause:

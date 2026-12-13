@@ -70,13 +70,13 @@ bool configure_curl_common(CURL *curl, const Config &cfg, const std::string &ca_
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "CloudTuneNX-OTA/1.0");
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 3L);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
     curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, cfg.connect_timeout_s);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, cfg.transfer_timeout_s);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1024L);
-    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 20L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
     const long protos = cfg.allow_insecure_http_for_tests ? (CURLPROTO_HTTP | CURLPROTO_HTTPS) : CURLPROTO_HTTPS;
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS, protos);
     curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, protos);
@@ -467,6 +467,12 @@ bool Version::operator<(const Version &o) const {
     if (minor != o.minor) return minor < o.minor;
     if (patch != o.patch) return patch < o.patch;
     return build < o.build;
+}
+
+std::string normalize_manifest_url(const std::string &url) {
+    if (url.empty() || url == kLegacyAliyunManifestUrl)
+        return std::string(kDefaultManifestUrl);
+    return url;
 }
 
 bool is_allowed_artifact_path(const std::string &rel_path) {

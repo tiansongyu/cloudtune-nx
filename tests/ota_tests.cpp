@@ -40,13 +40,21 @@ static void run_unit_tests() {
     require(!is_allowed_artifact_path("atmosphere/contents/0100000000001000/exefs.nsp"), "reject foreign tid");
     require(!is_allowed_artifact_path("config/netease-switch/accounts.json"), "reject user credentials path");
 
-    // 3. URL enforcement
+    // 3. URL enforcement & default migration
+    require(is_allowed_url(kDefaultManifestUrl, false), "allow default GitHub Releases url");
+    require(is_allowed_url("https://github.com/tiansongyu/cloudtune-nx/releases/download/v0.3.4/CloudTune.nro", false),
+            "allow GitHub release asset url");
     require(is_allowed_url("https://8.138.199.108/cloudtune-ota/latest.json", false), "allow https");
     require(!is_allowed_url("http://8.138.199.108/cloudtune-ota/latest.json", false), "reject http in prod");
     require(!is_allowed_url("file:///etc/passwd", true), "reject file scheme even in test");
     require(!is_allowed_url("https://example.com/a\r\nb", false), "reject CRLF in url");
     require(is_allowed_url("http://127.0.0.1:8080/latest.json", true), "allow loopback in tests");
     require(!is_allowed_url("http://8.138.199.108/latest.json", true), "reject non-loopback http even in test");
+    require(normalize_manifest_url("") == kDefaultManifestUrl, "empty normalizes to default");
+    require(normalize_manifest_url(kLegacyAliyunManifestUrl) == kDefaultManifestUrl,
+            "legacy aliyun url migrates to GitHub Releases");
+    require(normalize_manifest_url("https://mirror.example.com/latest.json") == "https://mirror.example.com/latest.json",
+            "custom https url preserved");
 
     // 4. SHA-256 consistency
     const std::string hello_hash = sha256_bytes("hello", 5);
@@ -121,7 +129,7 @@ int main(int argc, char **argv) try {
         cfg.manifest_url = arg(4);
         cfg.current_version = arg(5);
         cfg.current_build = std::stoi(arg(6));
-        cfg.allow_insecure_http_for_tests = true;
+        cfg.allow_insecure_http_for_tests = cfg.manifest_url.rfind("http://127.0.0.1", 0) == 0;
         const bool manual = arg(7) == "1";
         Updater up(cfg);
         auto st = up.check_and_apply(manual);

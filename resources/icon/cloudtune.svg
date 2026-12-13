@@ -1,9 +1,183 @@
-<!-- SPDX-License-Identifier: GPL-3.0-or-later
-     Glyph adapted from gmg137/netease-cloud-music-gtk, revision
-     225d14fb42bc0e0fdce1cbcb640577c307efc641. See NOTICE.md. -->
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 48 48" role="img" aria-labelledby="title desc">
-  <title id="title">CloudTune NX — 网易云音乐</title>
-  <desc id="desc">红色底色和白色网易云音符；非官方 Switch 客户端图标。</desc>
-  <rect width="48" height="48" rx="10" fill="#e60026"/>
-  <path fill="#fff" fill-rule="evenodd" d="m 26.6977,24.5449 c 0,1.288 -1.051,2.336 -2.342,2.336 -1.433,0 -2.223,-1.302 -2.351,-2.51 -0.244,-2.304 0.963,-3.558 2.019,-4.203 0.429,-0.261 0.899,-0.465 1.391,-0.614 0,0 1.138,3.612 1.227,4.173 0.098,0.618 0.056,0.818 0.056,0.818 m 5.594,-7.245 c -1.259,-0.816 -2.802,-1.264 -4.391,-1.344 l -0.355,-1.298 0.011,0.013 c -0.014,-0.039 -0.026,-0.077 -0.038,-0.114 l -0.105,-0.384 c -0.242,-1.11 0.198,-1.639 0.424,-1.829 0.039,-0.029 0.078,-0.059 0.121,-0.087 1.037,-0.688 2.512,0.415 2.595,0.48 0.655,0.63 1.853,0.786 2.5,0.141 0.653,-0.651 0.499,-1.87 -0.154,-2.521 -1.017,-1.014 -4.139,-2.641 -6.796,-0.875 -2.388,1.587 -2.436,3.821 -2.043,5.112 l 0.477,1.746 c -0.799,0.229 -1.563,0.557 -2.263,0.984 -2.614,1.597 -3.925,4.293 -3.598,7.396 0.339,3.184 2.725,5.497 5.679,5.497 3.135,0 5.687,-2.545 5.687,-5.672 -0.042,-0.746 -0.034,-0.738 -0.133,-1.405 -0.099,-0.651 -1.063,-3.711 -1.063,-3.711 0.592,0.136 1.145,0.359 1.623,0.668 5.393,3.495 3.148,9.059 3.048,9.301 -1.484,3.555 -4.725,5.677 -8.886,5.822 -2.712,0.096 -5.311,-0.915 -7.318,-2.847 -2.116,-2.037 -3.329,-4.89 -3.329,-7.828 0,-4.424 2.791,-8.443 6.944,-9.997 0.865,-0.323 1.563,-1.245 1.085,-2.316 -0.376,-0.842 -1.395,-1.131 -2.261,-0.806 -5.451,2.039 -9.114,7.312 -9.114,13.119 0,3.838 1.586,7.566 4.351,10.228 2.551,2.454 5.832,3.79 9.287,3.789 0.157,0 0.315,-0.002 0.472,-0.008 5.445,-0.191 9.877,-3.134 11.85,-7.857 1.234,-2.869 1.921,-9.361 -4.307,-13.397"/>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">CloudTune NX</title>
+  <desc id="desc">CloudTune NX — Obsidian Acoustic Hi-Fi vinyl turntable emblem with crimson center jewel and sculpted white musical note.</desc>
+  <defs>
+    <!-- Solid Anodized Obsidian Slab (full-bleed for Switch HOME & sidebar) -->
+    <linearGradient id="bgGrad" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#191921"/>
+      <stop offset="48%" stop-color="#0D0D12"/>
+      <stop offset="100%" stop-color="#060609"/>
+    </linearGradient>
+
+    <!-- Whisper-soft Ambient Crimson Halo -->
+    <radialGradient id="ambientGlow" cx="48%" cy="54%" r="50%">
+      <stop offset="0%" stop-color="#FA2D48" stop-opacity="0.34"/>
+      <stop offset="48%" stop-color="#FA2D48" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#FA2D48" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle Studio Corner Vignette -->
+    <radialGradient id="vignette" cx="50%" cy="48%" r="68%">
+      <stop offset="62%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.45"/>
+    </radialGradient>
+
+    <!-- Platter Contact Shadow -->
+    <radialGradient id="platterShadow" cx="50%" cy="50%" r="50%">
+      <stop offset="72%" stop-color="#000000" stop-opacity="0.82"/>
+      <stop offset="92%" stop-color="#000000" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Machined Brushed Titanium Platter Rim -->
+    <linearGradient id="bezelGrad" x1="16%" y1="10%" x2="86%" y2="90%">
+      <stop offset="0%" stop-color="#767686"/>
+      <stop offset="24%" stop-color="#33333E"/>
+      <stop offset="52%" stop-color="#1A1A21"/>
+      <stop offset="78%" stop-color="#393946"/>
+      <stop offset="100%" stop-color="#18181F"/>
+    </linearGradient>
+
+    <!-- Deep Acoustic Vinyl Surface -->
+    <radialGradient id="vinylGrad" cx="44%" cy="40%" r="60%">
+      <stop offset="0%" stop-color="#23232C"/>
+      <stop offset="36%" stop-color="#121218"/>
+      <stop offset="72%" stop-color="#0A0A0E"/>
+      <stop offset="100%" stop-color="#16161E"/>
+    </radialGradient>
+
+    <!-- Soft Feathered Vinyl Sheen (no hard polygon seams) -->
+    <filter id="sheenBlur" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="24"/>
+    </filter>
+    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+
+    <linearGradient id="sheenTopLeft" x1="10%" y1="10%" x2="50%" y2="50%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="60%" stop-color="#DDDDEA" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sheenBottomRight" x1="90%" y1="90%" x2="50%" y2="50%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="60%" stop-color="#FF6B81" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Music Crimson Sapphire Center Label -->
+    <radialGradient id="crimsonLabel" cx="36%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#FF5B73"/>
+      <stop offset="34%" stop-color="#FA2D48"/>
+      <stop offset="76%" stop-color="#D41533"/>
+      <stop offset="100%" stop-color="#9E0A22"/>
+    </radialGradient>
+
+    <!-- Crimson Label Specular Rim -->
+    <linearGradient id="labelRim" x1="14%" y1="10%" x2="86%" y2="90%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.52"/>
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.34"/>
+    </linearGradient>
+
+    <!-- Pure Luminous White Note -->
+    <linearGradient id="noteGrad" x1="25%" y1="0%" x2="75%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#EFEFF5"/>
+    </linearGradient>
+
+    <!-- Brushed Titanium Tonearm -->
+    <linearGradient id="armMetal" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ECECF2"/>
+      <stop offset="48%" stop-color="#A0A0AE"/>
+      <stop offset="100%" stop-color="#585866"/>
+    </linearGradient>
+    <radialGradient id="pivotCap" cx="36%" cy="34%" r="66%">
+      <stop offset="0%" stop-color="#525260"/>
+      <stop offset="52%" stop-color="#24242D"/>
+      <stop offset="100%" stop-color="#111116"/>
+    </radialGradient>
+
+    <clipPath id="vinylClip">
+      <circle cx="488" cy="524" r="372"/>
+    </clipPath>
+  </defs>
+
+  <!-- 1. Full-Bleed Anodized Obsidian Chassis -->
+  <rect width="1024" height="1024" fill="url(#bgGrad)"/>
+  <rect width="1024" height="1024" fill="url(#ambientGlow)"/>
+  <rect width="1024" height="1024" fill="url(#vignette)"/>
+
+  <!-- 2. Platter Drop Shadow -->
+  <circle cx="488" cy="548" r="410" fill="url(#platterShadow)"/>
+
+  <!-- 3. Machined Outer Bezel + Vinyl Platter -->
+  <circle cx="488" cy="524" r="388" fill="url(#bezelGrad)"/>
+  <circle cx="488" cy="524" r="376" fill="#08080B"/>
+  <circle cx="488" cy="524" r="372" fill="url(#vinylGrad)"/>
+
+  <!-- 4. Feathered Optical Vinyl Sheen Cones -->
+  <g clip-path="url(#vinylClip)">
+    <g filter="url(#sheenBlur)">
+      <polygon points="488,524 60,255 290,70" fill="url(#sheenTopLeft)"/>
+      <polygon points="488,524 916,793 686,978" fill="url(#sheenBottomRight)"/>
+      <polygon points="488,524 720,90 920,310" fill="#FFFFFF" opacity="0.045"/>
+      <polygon points="488,524 256,958 56,738" fill="#FFFFFF" opacity="0.04"/>
+    </g>
+  </g>
+
+  <!-- 5. Precision Concentric Micro-Grooves -->
+  <g fill="none">
+    <circle cx="488" cy="524" r="358" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.8"/>
+    <circle cx="488" cy="524" r="340" stroke="#FFFFFF" stroke-opacity="0.055" stroke-width="1.5"/>
+    <circle cx="488" cy="524" r="322" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="1.6"/>
+    <circle cx="488" cy="524" r="304" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1.5"/>
+    <circle cx="488" cy="524" r="286" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1.6"/>
+    <circle cx="488" cy="524" r="268" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1.5"/>
+    <circle cx="488" cy="524" r="250" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="1.6"/>
+    <circle cx="488" cy="524" r="232" stroke="#FFFFFF" stroke-opacity="0.055" stroke-width="1.5"/>
+    <circle cx="488" cy="524" r="214" stroke="#FFFFFF" stroke-opacity="0.105" stroke-width="1.6"/>
+    <circle cx="488" cy="524" r="196" stroke="#FA2D48" stroke-opacity="0.28" stroke-width="2.2"/>
+  </g>
+
+  <!-- 6. Music Crimson Sapphire Center Label -->
+  <circle cx="488" cy="524" r="184" fill="#060609"/>
+  <circle cx="488" cy="524" r="178" fill="url(#crimsonLabel)"/>
+  <circle cx="488" cy="524" r="176.5" fill="none" stroke="url(#labelRim)" stroke-width="3"/>
+  <path d="M 358 438 A 158 158 0 0 1 580 390" fill="none" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="3.5" stroke-linecap="round"/>
+
+  <!-- 7. Optically Balanced Sculpted Beamed Musical Note -->
+  <g transform="translate(490 526)">
+    <!-- Soft elevated shadow -->
+    <g transform="translate(0 9)" filter="url(#softShadow)" opacity="0.30" fill="#2A0008">
+      <path d="M -20 -72 L 76 -92 C 83 -94 88 -89 88 -82 L 88 38 C 88 62 66 78 40 78 C 19 78 4 65 4 48 C 4 29 22 16 44 16 C 53 16 61 18 66 22 L 66 -48 L -10 -32 L -10 60 C -10 84 -32 100 -58 100 C -79 100 -94 87 -94 70 C -94 51 -76 38 -54 38 C -45 38 -37 40 -32 44 L -32 -59 C -32 -66 -27 -70 -20 -72 Z"/>
+    </g>
+    <!-- Pure white musical note -->
+    <path fill="url(#noteGrad)" d="M -20 -72 L 76 -92 C 83 -94 88 -89 88 -82 L 88 38 C 88 62 66 78 40 78 C 19 78 4 65 4 48 C 4 29 22 16 44 16 C 53 16 61 18 66 22 L 66 -48 L -10 -32 L -10 60 C -10 84 -32 100 -58 100 C -79 100 -94 87 -94 70 C -94 51 -76 38 -54 38 C -45 38 -37 40 -32 44 L -32 -59 C -32 -66 -27 -70 -20 -72 Z"/>
+  </g>
+
+  <!-- 8. Dieter Rams / Hi-Fi Precision Titanium Tonearm (cleanly outside platter rim) -->
+  <g>
+    <!-- Soft cast shadow -->
+    <line x1="870" y1="168" x2="740" y2="544" stroke="#000000" stroke-opacity="0.54" stroke-width="20" stroke-linecap="round" filter="url(#softShadow)"/>
+    <!-- Rear Counterweight Stub -->
+    <line x1="858" y1="184" x2="882" y2="112" stroke="#50505E" stroke-width="18" stroke-linecap="round"/>
+    <line x1="868" y1="154" x2="880" y2="118" stroke="#8C8C9A" stroke-width="24" stroke-linecap="round"/>
+    <!-- Pivot Gimbal Base -->
+    <circle cx="858" cy="184" r="56" fill="#060609" opacity="0.88"/>
+    <circle cx="858" cy="182" r="50" fill="url(#pivotCap)" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="2.5"/>
+    <circle cx="858" cy="182" r="24" fill="#15151C" stroke="#FFFFFF" stroke-opacity="0.30" stroke-width="2"/>
+    <circle cx="858" cy="182" r="7.5" fill="#E2E2EC"/>
+    <!-- Brushed Titanium Tonearm Wand -->
+    <line x1="858" y1="182" x2="742" y2="526" stroke="url(#armMetal)" stroke-width="14" stroke-linecap="round"/>
+    <line x1="856" y1="182" x2="740" y2="524" stroke="#FFFFFF" stroke-opacity="0.48" stroke-width="3" stroke-linecap="round"/>
+    <!-- Angled Cartridge Headshell + Glowing Crimson Stylus Jewel -->
+    <g transform="translate(742 526) rotate(26)">
+      <rect x="-16" y="-8" width="32" height="60" rx="9" fill="#1F1F28" stroke="#FFFFFF" stroke-opacity="0.30" stroke-width="2"/>
+      <line x1="-10" y1="14" x2="10" y2="14" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="2"/>
+      <rect x="-7.5" y="42" width="15" height="17" rx="4.5" fill="#FA2D48"/>
+      <circle cx="0" cy="54" r="3.8" fill="#FF8596"/>
+    </g>
+  </g>
 </svg>

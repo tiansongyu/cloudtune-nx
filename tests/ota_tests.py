@@ -30,12 +30,18 @@ def sha256(data: bytes) -> str:
 class OtaFixtureServer:
     def __init__(self):
         self.files = {}
+        self.redirects = {}
         self.requests = []
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 outer.requests.append(self.path)
+                if self.path in outer.redirects:
+                    self.send_response(302)
+                    self.send_header("Location", outer.redirects[self.path])
+                    self.end_headers()
+                    return
                 payload = outer.files.get(self.path)
                 if payload is None:
                     self.send_response(404)
@@ -203,7 +209,47 @@ def main():
             assert (sd / "switch/CloudTune/CloudTune.nro").read_bytes() == nro_v1
             assert (sd / "atmosphere/contents/42000000004E434D/exefs.nsp").read_bytes() == bg_v1
 
-            print("All 7 end-to-end OTA scenarios passed")
+            # Scenario 8: Multi-hop HTTP 302 redirects (GitHub Releases /releases/latest/download -> tag -> CDN).
+            nro_v4 = make_nro(b"CLOUDTUNE-V4-GITHUB")
+            srv.files["/cdn/v0.3.4/CloudTune.nro"] = nro_v4
+            srv.redirects["/releases/latest/download/latest.json"] = srv.url("/releases/download/v0.3.4/latest.json")
+            srv.redirects["/releases/download/v0.3.4/latest.json"] = srv.url("/cdn/v0.3.4/latest.json")
+            srv.redirects["/releases/download/v0.3.4/CloudTune.nro"] = srv.url("/cdn-hop2/CloudTune.nro")
+            srv.redirects["/cdn-hop2/CloudTune.nro"] = srv.url("/cdn/v0.3.4/CloudTune.nro")
+            gh_manifest = {
+                "schema_version": 1,
+                "channel": "stable",
+                "version": "0.3.4",
+                "build": 1,
+                "published_utc": "2026-12-13T00:00:00Z",
+                "min_version": "0.1.0",
+                "notes": "GitHub Releases redirect test",
+                "artifacts": [
+                    {"id": "app", "path": "switch/CloudTune/CloudTune.nro",
+                     "url": srv.url("/releases/download/v0.3.4/CloudTune.nro"),
+                     "sha256": sha256(nro_v4), "bytes": len(nro_v4), "relaunch": True},
+                    {"id": "background", "path": "atmosphere/contents/42000000004E434D/exefs.nsp",
+                     "url": srv.url("/rel/exefs.nsp"), "sha256": sha256(bg_v1), "bytes": len(bg_v1),
+                     "reboot_required": True},
+                    {"id": "overlay", "path": "switch/.overlays/CloudTune.ovl",
+                     "url": srv.url("/rel/CloudTune.ovl"), "sha256": sha256(ovl_v1), "bytes": len(ovl_v1)},
+                    {"id": "toolbox", "path": "atmosphere/contents/42000000004E434D/toolbox.json",
+                     "url": srv.url("/rel/toolbox.json"), "sha256": sha256(tb_v1), "bytes": len(tb_v1)},
+                    {"id": "cacert", "path": "config/netease-switch/cacert.pem",
+                     "url": srv.url("/rel/cacert.pem"), "sha256": sha256(ca_v1), "bytes": len(ca_v1)},
+                ],
+            }
+            srv.files["/cdn/v0.3.4/latest.json"] = json.dumps(gh_manifest).encode()
+            srv.requests.clear()
+            r_gh = run_cli(binary, "--apply", str(sd), str(state),
+                           srv.url("/releases/latest/download/latest.json"), "0.3.1", "1", "0")
+            assert r_gh.returncode == 0 and "phase=ready_to_relaunch" in r_gh.stdout, r_gh.stdout + r_gh.stderr
+            assert (sd / "switch/CloudTune/CloudTune.nro").read_bytes() == nro_v4
+            assert "/releases/latest/download/latest.json" in srv.requests
+            assert "/cdn/v0.3.4/latest.json" in srv.requests
+            assert "/cdn/v0.3.4/CloudTune.nro" in srv.requests
+
+            print("All 8 end-to-end OTA scenarios passed")
     finally:
         srv.close()
 

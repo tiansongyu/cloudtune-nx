@@ -1,38 +1,61 @@
 #!/usr/bin/env bash
-# Atomically publish a verified CloudTune NX OTA release to the aliyun HTTPS server.
+# Atomically publish a verified CloudTune NX OTA release to GitHub Releases and/or Aliyun HTTPS.
 # Usage:
-#   scripts/publish-ota.sh [--build N] [--notes "..."] [--host aliyun] [--dry-run]
+#   scripts/publish-ota.sh [--target github|aliyun|both] [--repo OWNER/REPO] [--tag vX.Y.Z]
+#                          [--build N] [--notes "..."] [--notes-file FILE] [--host aliyun] [--dry-run]
 set -euo pipefail
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
+target="${OTA_TARGET:-github}"
+gh_repo="${OTA_GITHUB_REPO:-tiansongyu/cloudtune-nx}"
+gh_tag=""
 ssh_host="${OTA_SSH_HOST:-aliyun}"
 remote_root="${OTA_REMOTE_ROOT:-/var/www/cloudtune-ota}"
 base_url="${OTA_BASE_URL:-https://8.138.199.108/cloudtune-ota}"
 build_num="${CLOUDTUNE_OTA_BUILD:-1}"
 notes=""
+notes_file=""
 dry_run=0
 switch_build="${SWITCH_BUILD_DIR:-build/switch}"
 overlay_build="${OVERLAY_BUILD_DIR:-build/overlay}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --target) target="${2:-}"; shift 2 ;;
+        --repo) gh_repo="${2:-}"; shift 2 ;;
+        --tag) gh_tag="${2:-}"; shift 2 ;;
         --build) build_num="${2:-}"; shift 2 ;;
         --notes) notes="${2:-}"; shift 2 ;;
+        --notes-file) notes_file="${2:-}"; shift 2 ;;
         --host) ssh_host="${2:-}"; shift 2 ;;
         --base-url) base_url="${2:-}"; shift 2 ;;
         --dry-run) dry_run=1; shift ;;
-        -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,5p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
 
+case "$target" in
+    github|aliyun|both) ;;
+    *) echo "Invalid --target: $target (expected github, aliyun, or both)" >&2; exit 2 ;;
+esac
 [[ "$build_num" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid --build number: $build_num" >&2; exit 2; }
 base_url="${base_url%/}"
 
 version="$(python3 -c 'import pathlib, re; print(re.search(r"project\(CloudTuneNX\s+VERSION\s+(\d+\.\d+\.\d+)\b", pathlib.Path("CMakeLists.txt").read_text()).group(1))')"
 release_id="${version}-b${build_num}"
+if [[ -z "$gh_tag" ]]; then
+    if [[ "$build_num" == "1" ]]; then
+        gh_tag="v${version}"
+    else
+        gh_tag="v${release_id}"
+    fi
+fi
+if [[ -z "$notes_file" && -f "$repo_root/docs/releases/v${version}.md" ]]; then
+    notes_file="$repo_root/docs/releases/v${version}.md"
+fi
 
 nro="$repo_root/$switch_build/CloudTune.nro"
 bg_nsp="$repo_root/$switch_build/background/cloudtune-background.nsp"
@@ -48,8 +71,8 @@ done
 tmp_stage="$(mktemp -d)"
 trap 'rm -rf "$tmp_stage"' EXIT
 
-echo "[1/4] Staging and validating OTA release ${release_id}..."
-python3 - "$tmp_stage" "$version" "$build_num" "$release_id" "$base_url" "$notes" \
+echo "[1/4] Staging and validating OTA release ${release_id} (target=${target}, tag=${gh_tag})..."
+python3 - "$tmp_stage" "$version" "$build_num" "$release_id" "$base_url" "$gh_repo" "$gh_tag" "$notes" \
     "$nro" "$bg_nsp" "$ovl" "$toolbox" "$cacert" "$forwarder_nsp" <<'PY'
 import datetime, hashlib, html, json, pathlib, shutil, struct, sys, zipfile
 
@@ -57,9 +80,11 @@ stage = pathlib.Path(sys.argv[1])
 version = sys.argv[2]
 build_num = int(sys.argv[3])
 release_id = sys.argv[4]
-base_url = sys.argv[5]
-notes = sys.argv[6] or f"CloudTune NX {version} (build {build_num})"
-nro, bg_nsp, ovl, toolbox, cacert, forwarder_nsp = [pathlib.Path(p) for p in sys.argv[7:13]]
+aliyun_base_url = sys.argv[5]
+gh_repo = sys.argv[6]
+gh_tag = sys.argv[7]
+notes = sys.argv[8] or f"CloudTune NX {version} (build {build_num})"
+nro, bg_nsp, ovl, toolbox, cacert, forwarder_nsp = [pathlib.Path(p) for p in sys.argv[9:15]]
 
 def sha256(p: pathlib.Path) -> str:
     h = hashlib.sha256()
@@ -68,10 +93,12 @@ def sha256(p: pathlib.Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
-# Validate binary headers before staging.
-nro_hdr = nro.read_bytes()[:0x80]
-assert nro_hdr[0x10:0x14] == b"NRO0", "CloudTune.nro has invalid NRO0 magic"
-assert struct.unpack_from("<I", nro_hdr, 0x18)[0] <= nro.stat().st_size, "CloudTune.nro size mismatch"
+# Validate binary headers and privacy invariants before staging.
+nro_bytes = nro.read_bytes()
+assert nro_bytes[0x10:0x14] == b"NRO0", "CloudTune.nro has invalid NRO0 magic"
+assert struct.unpack_from("<I", nro_bytes, 0x18)[0] <= len(nro_bytes), "CloudTune.nro size mismatch"
+for forbidden in (b"personal/panorama", b"personal/1.jpg", b"OUR MOMENTS"):
+    assert forbidden not in nro_bytes, f"CloudTune.nro unexpectedly contains forbidden marker: {forbidden!r}"
 
 ovl_hdr = ovl.read_bytes()[:0x80]
 assert ovl_hdr[0x10:0x14] == b"NRO0", "CloudTune.ovl has invalid NRO0 magic"
@@ -94,7 +121,7 @@ specs = [
     ("cacert", "cacert.pem", "config/netease-switch/cacert.pem", cacert, False, False),
 ]
 
-artifacts = []
+copied = []
 sums = []
 for aid, fname, sd_path, src, relaunch, reboot in specs:
     dst = rel_dir / fname
@@ -102,18 +129,7 @@ for aid, fname, sd_path, src, relaunch, reboot in specs:
     digest = sha256(dst)
     size = dst.stat().st_size
     sums.append(f"{digest}  {fname}")
-    entry = {
-        "id": aid,
-        "path": sd_path,
-        "url": f"{base_url}/releases/{release_id}/{fname}",
-        "sha256": digest,
-        "bytes": size,
-    }
-    if relaunch:
-        entry["relaunch"] = True
-    if reboot:
-        entry["reboot_required"] = True
-    artifacts.append(entry)
+    copied.append((aid, fname, sd_path, digest, size, relaunch, reboot))
 
 if forwarder_nsp.is_file():
     fwd_dst = rel_dir / forwarder_nsp.name
@@ -124,7 +140,7 @@ if forwarder_nsp.is_file():
 sd_zip_name = f"CloudTuneNX-{release_id}-sd.zip"
 sd_zip_path = rel_dir / sd_zip_name
 with zipfile.ZipFile(sd_zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-    for aid, fname, sd_path, src, _, _ in specs:
+    for aid, fname, sd_path, _, _, _, _ in copied:
         zf.write(rel_dir / fname, arcname=sd_path)
 sd_zip_sha = sha256(sd_zip_path)
 sd_zip_size = sd_zip_path.stat().st_size
@@ -133,23 +149,47 @@ sums.append(f"{sd_zip_sha}  {sd_zip_name}")
 (rel_dir / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
 
 published_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-manifest = {
-    "schema_version": 1,
-    "channel": "stable",
-    "version": version,
-    "build": build_num,
-    "published_utc": published_utc,
-    "min_version": "0.1.0",
-    "notes": notes,
-    "sd_zip_url": f"{base_url}/releases/{release_id}/{sd_zip_name}",
-    "sd_zip_sha256": sd_zip_sha,
-    "sd_zip_bytes": sd_zip_size,
-    "artifacts": artifacts,
-}
-if forwarder_nsp.is_file():
-    manifest["forwarder_nsp_url"] = f"{base_url}/releases/{release_id}/{forwarder_nsp.name}"
-(stage / "latest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-(rel_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+def build_manifest(artifact_prefix: str) -> dict:
+    artifacts = []
+    for aid, fname, sd_path, digest, size, relaunch, reboot in copied:
+        entry = {
+            "id": aid,
+            "path": sd_path,
+            "url": f"{artifact_prefix}/{fname}",
+            "sha256": digest,
+            "bytes": size,
+        }
+        if relaunch:
+            entry["relaunch"] = True
+        if reboot:
+            entry["reboot_required"] = True
+        artifacts.append(entry)
+    manifest = {
+        "schema_version": 1,
+        "channel": "stable",
+        "version": version,
+        "build": build_num,
+        "published_utc": published_utc,
+        "min_version": "0.1.0",
+        "notes": notes,
+        "sd_zip_url": f"{artifact_prefix}/{sd_zip_name}",
+        "sd_zip_sha256": sd_zip_sha,
+        "sd_zip_bytes": sd_zip_size,
+        "artifacts": artifacts,
+    }
+    if forwarder_nsp.is_file():
+        manifest["forwarder_nsp_url"] = f"{artifact_prefix}/{forwarder_nsp.name}"
+    return manifest
+
+gh_prefix = f"https://github.com/{gh_repo}/releases/download/{gh_tag}"
+gh_manifest = build_manifest(gh_prefix)
+(stage / "github-latest.json").write_text(json.dumps(gh_manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+aliyun_prefix = f"{aliyun_base_url}/releases/{release_id}"
+aliyun_manifest = build_manifest(aliyun_prefix)
+(stage / "aliyun-latest.json").write_text(json.dumps(aliyun_manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+(rel_dir / "manifest.json").write_text(json.dumps(aliyun_manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 def fmt_size(n: int) -> str:
     for unit in ("B", "KB", "MB", "GB"):
@@ -159,7 +199,7 @@ def fmt_size(n: int) -> str:
     return f"{n} B"
 
 rows_html = []
-for a in artifacts:
+for a in aliyun_manifest["artifacts"]:
     fname = a["url"].rsplit("/", 1)[-1]
     rows_html.append(
         f'<tr><td><a href="{html.escape(a["url"])}">{html.escape(fname)}</a></td>'
@@ -170,15 +210,16 @@ for a in artifacts:
 
 fwd_block = ""
 if forwarder_nsp.is_file():
-    fwd_url = f"{base_url}/releases/{release_id}/{forwarder_nsp.name}"
+    fwd_url = f"{aliyun_prefix}/{forwarder_nsp.name}"
     fwd_block = (
         f'<a class="btn ghost" href="{html.escape(fwd_url)}">'
-        f'桌面快捷方式 NSP · {fmt_size(forwarder_nsp.stat().st_size)}</a>'
+        f'下载桌面快捷方式 NSP · {fmt_size(forwarder_nsp.stat().st_size)}</a>'
     )
 else:
     fwd_block = (
-        '<p class="note">桌面快捷方式 <code>CloudTune-Forwarder.nsp</code> 需使用个人 '
-        '<code>prod.keys</code> 本地运行 <code>bash scripts/build-frontend-nsp.sh --keys /path/to/prod.keys</code> 生成。</p>'
+        f'<p class="note">GitHub Releases 主源：'
+        f'<a href="https://github.com/{html.escape(gh_repo)}/releases/tag/{html.escape(gh_tag)}">'
+        f'github.com/{html.escape(gh_repo)}/releases/tag/{html.escape(gh_tag)}</a></p>'
     )
 
 index_html = f"""<!doctype html>
@@ -186,84 +227,57 @@ index_html = f"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CloudTune NX · v{html.escape(version)} (b{build_num})</title>
+<title>CloudTune NX {html.escape(version)} · Switch OTA 下载中心</title>
 <style>
   :root {{
-    --bg: #070709;
-    --surface: #111115;
-    --surface-hi: #18181e;
-    --ink: #f5f5f7;
-    --muted: #9898a2;
-    --subtle: #63636b;
-    --accent: #fa2d48;
-    --accent-hi: #ff4d64;
-    --hairline: rgba(255, 255, 255, 0.08);
-    --hairline-hi: rgba(255, 255, 255, 0.16);
+    color-scheme: dark;
+    --bg: #070709; --surface: #121216; --surface-hi: #1b1b21;
+    --hairline: rgba(255, 255, 255, 0.08); --hairline-hi: rgba(255, 255, 255, 0.16);
+    --ink: #f5f5f7; --muted: #9898a2; --subtle: #686872;
+    --accent: #fa2d48; --accent-hi: #ff4d64; --mint: #32d74b;
   }}
   * {{ box-sizing: border-box; }}
-  html, body {{
-    margin: 0; padding: 0;
-    background: var(--bg);
-    color: var(--ink);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  body {{
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
-    line-height: 1.6;
   }}
   .ambient {{
-    position: fixed; inset: 0 0 auto 0; height: 480px; pointer-events: none; z-index: 0;
-    background: radial-gradient(ellipse 68% 60% at 50% -10%, rgba(250, 45, 72, 0.16), transparent 72%);
+    position: fixed; inset: 0; pointer-events: none; z-index: 0;
+    background:
+      radial-gradient(640px 420px at 50% -8%, rgba(250, 45, 72, 0.16), transparent 70%),
+      radial-gradient(520px 360px at 85% 15%, rgba(255, 255, 255, 0.04), transparent 72%);
   }}
-  main {{ position: relative; z-index: 1; max-width: 820px; margin: 0 auto; padding: 72px 24px 96px; }}
+  main {{ position: relative; z-index: 1; max-width: 900px; margin: 0 auto; padding: 72px 24px 88px; }}
   .hero {{ text-align: center; margin-bottom: 56px; }}
   .badge {{
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 5px 14px; border-radius: 999px;
-    background: rgba(255, 255, 255, 0.05); border: 1px solid var(--hairline);
-    color: var(--muted); font-size: 13px; letter-spacing: 0.01em; margin-bottom: 20px;
-  }}
-  .dot {{ width: 7px; height: 7px; border-radius: 50%; background: #32d74b; box-shadow: 0 0 10px rgba(50, 215, 75, 0.7); }}
-  h1 {{
-    margin: 0 0 12px; font-size: clamp(36px, 6vw, 52px); font-weight: 650;
-    letter-spacing: -0.03em; line-height: 1.08;
-  }}
-  .lead {{ margin: 0 auto 32px; max-width: 540px; color: var(--muted); font-size: 17px; }}
-  .actions {{ display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 16px; }}
-  .btn {{
-    display: inline-flex; align-items: center; justify-content: center; gap: 10px;
-    padding: 14px 28px; border-radius: 999px; font-size: 15px; font-weight: 600;
-    text-decoration: none; transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
-    cursor: pointer; border: 1px solid transparent;
-  }}
-  .btn.primary {{
-    background: var(--accent); color: #fff;
-    box-shadow: 0 10px 30px rgba(250, 45, 72, 0.28);
-  }}
-  .btn.primary:hover {{ background: var(--accent-hi); transform: translateY(-1px); }}
-  .btn.ghost {{
-    background: rgba(255, 255, 255, 0.06); color: var(--ink); border-color: var(--hairline-hi);
-  }}
-  .btn.ghost:hover {{ background: rgba(255, 255, 255, 0.11); transform: translateY(-1px); }}
-  .submeta {{ color: var(--subtle); font-size: 13px; font-variant-numeric: tabular-nums; }}
-  .note {{ color: var(--subtle); font-size: 13px; max-width: 560px; margin: 14px auto 0; }}
-  .steps {{
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px;
-    margin-bottom: 48px;
-  }}
-  .step {{
+    display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px;
     background: var(--surface); border: 1px solid var(--hairline);
-    border-radius: 16px; padding: 20px 22px;
+    color: var(--muted); font-size: 13px; letter-spacing: 0.02em; margin-bottom: 20px;
   }}
+  .dot {{ width: 7px; height: 7px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 10px var(--mint); }}
+  h1 {{ margin: 0 0 12px; font-size: clamp(34px, 5.5vw, 52px); font-weight: 600; letter-spacing: -0.03em; line-height: 1.06; }}
+  .lead {{ margin: 0 auto 28px; max-width: 600px; color: var(--muted); font-size: 17px; line-height: 1.6; }}
+  .actions {{ display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 14px; }}
+  .btn {{
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 13px 26px; border-radius: 999px; text-decoration: none;
+    font-size: 15px; font-weight: 600; letter-spacing: -0.01em;
+    transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+  }}
+  .btn:hover {{ transform: translateY(-1px); }}
+  .btn.primary {{ background: var(--accent); color: #fff; box-shadow: 0 12px 32px rgba(250, 45, 72, 0.28); }}
+  .btn.primary:hover {{ background: var(--accent-hi); }}
+  .btn.ghost {{ background: var(--surface-hi); color: var(--ink); border: 1px solid var(--hairline-hi); }}
+  .submeta {{ color: var(--subtle); font-size: 13px; font-variant-numeric: tabular-nums; }}
+  .note {{ margin: 16px auto 0; max-width: 600px; color: var(--subtle); font-size: 13px; line-height: 1.6; }}
+  .steps {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 48px; }}
+  .step {{ background: var(--surface); border: 1px solid var(--hairline); border-radius: 16px; padding: 20px 22px; }}
   .step-num {{ color: var(--accent-hi); font-size: 12px; font-weight: 600; margin-bottom: 6px; font-variant-numeric: tabular-nums; }}
   .step h3 {{ margin: 0 0 6px; font-size: 15px; font-weight: 600; }}
   .step p {{ margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }}
-  .panel {{
-    background: var(--surface); border: 1px solid var(--hairline);
-    border-radius: 18px; padding: 24px 28px;
-  }}
-  .panel-head {{
-    display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
-    margin-bottom: 16px;
-  }}
+  .panel {{ background: var(--surface); border: 1px solid var(--hairline); border-radius: 18px; padding: 24px 28px; }}
+  .panel-head {{ display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 16px; }}
   .panel-head h2 {{ margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }}
   .panel-links {{ font-size: 13px; color: var(--subtle); }}
   table {{ width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }}
@@ -276,8 +290,7 @@ index_html = f"""<!doctype html>
   .btn.ghost {{ border-bottom-color: var(--hairline-hi); }}
   code {{
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    background: var(--surface-hi); color: #d6d6de;
-    padding: 2px 7px; border-radius: 6px; font-size: 12px;
+    background: var(--surface-hi); color: #d6d6de; padding: 2px 7px; border-radius: 6px; font-size: 12px;
   }}
   footer {{ margin-top: 32px; text-align: center; color: var(--subtle); font-size: 12.5px; }}
   @media (max-width: 680px) {{
@@ -295,7 +308,7 @@ index_html = f"""<!doctype html>
     <h1>CloudTune NX</h1>
     <p class="lead">{html.escape(notes)}</p>
     <div class="actions">
-      <a class="btn primary" href="{html.escape(base_url)}/releases/{html.escape(release_id)}/{html.escape(sd_zip_name)}">下载 SD 卡整合包 · {fmt_size(sd_zip_size)}</a>
+      <a class="btn primary" href="{html.escape(aliyun_prefix)}/{html.escape(sd_zip_name)}">下载 SD 卡整合包 · {fmt_size(sd_zip_size)}</a>
       {fwd_block if forwarder_nsp.is_file() else ""}
     </div>
     <div class="submeta">{html.escape(sd_zip_name)} · 发布于 {html.escape(published_utc)}</div>
@@ -316,7 +329,7 @@ index_html = f"""<!doctype html>
     <div class="step">
       <div class="step-num">03</div>
       <h3>自动静默 OTA 更新</h3>
-      <p>此后每次启动应用都会自动校验 SHA-256 并平滑升级，异常时自动回滚保护。</p>
+      <p>此后每次启动应用都会自动从 GitHub Releases 校验 SHA-256 并平滑升级，异常时自动回滚保护。</p>
     </div>
   </section>
 
@@ -324,8 +337,8 @@ index_html = f"""<!doctype html>
     <div class="panel-head">
       <h2>组件与校验清单</h2>
       <div class="panel-links">
-        <a href="{html.escape(base_url)}/latest.json">latest.json</a> ·
-        <a href="{html.escape(base_url)}/releases/{html.escape(release_id)}/SHA256SUMS">SHA256SUMS</a>
+        <a href="{html.escape(aliyun_base_url)}/latest.json">latest.json</a> ·
+        <a href="{html.escape(aliyun_prefix)}/SHA256SUMS">SHA256SUMS</a>
       </div>
     </div>
     <table>
@@ -334,37 +347,148 @@ index_html = f"""<!doctype html>
     </table>
   </section>
 
-  <footer>CloudTune NX OTA Server · HTTPS Verified · Zero Telemetry</footer>
+  <footer>CloudTune NX OTA · GitHub Releases Primary · HTTPS Verified</footer>
 </main>
 </body>
 </html>
 """
 (stage / "index.html").write_text(index_html, encoding="utf-8")
-print(f"Validated {len(artifacts)} OTA artifacts + SD ZIP ({sd_zip_size:,} B) for {release_id}.")
+print(f"Validated {len(copied)} OTA artifacts + SD ZIP ({sd_zip_size:,} B) for {release_id}.")
 PY
 
 if [[ "$dry_run" == "1" ]]; then
-    echo "Dry run complete. Generated manifest:"
-    cat "$tmp_stage/latest.json"
+    echo "Dry run complete."
+    if [[ "$target" == "github" || "$target" == "both" ]]; then
+        echo "--- GitHub Releases manifest (${gh_repo} @ ${gh_tag}) ---"
+        cat "$tmp_stage/github-latest.json"
+    fi
+    if [[ "$target" == "aliyun" || "$target" == "both" ]]; then
+        echo "--- Aliyun manifest (${base_url}) ---"
+        cat "$tmp_stage/aliyun-latest.json"
+    fi
     exit 0
 fi
 
-remote_tmp="${remote_root}/releases/.staging-${release_id}-$$"
-remote_final="${remote_root}/releases/${release_id}"
+verify_live_manifest() {
+    local manifest_url="$1"
+    local expected_ver="$2"
+    local expected_build="$3"
+    local live_manifest=""
+    local attempt=0
+    for attempt in 1 2 3 4 5 6; do
+        if live_manifest="$(curl -fsSL --max-redirs 8 --cacert "$cacert" -H "Cache-Control: no-cache" -A "CloudTuneNX-OTA/1.0" "$manifest_url" 2>/dev/null)"; then
+            if python3 - "$live_manifest" "$expected_ver" "$expected_build" <<'CHK'
+import json, sys
+m = json.loads(sys.argv[1])
+sys.exit(0 if m.get("version") == sys.argv[2] and m.get("build") == int(sys.argv[3]) else 1)
+CHK
+            then
+                break
+            fi
+        fi
+        echo "  Waiting for CDN propagation of ${manifest_url} (attempt ${attempt}/6)..."
+        sleep 2
+    done
+    [[ -n "$live_manifest" ]] || { echo "Failed to fetch live manifest: ${manifest_url}" >&2; return 1; }
 
-echo "[2/4] Uploading ${release_id} to ${ssh_host}:${remote_final}..."
-ssh "$ssh_host" "bash -s" -- "$remote_root" "$remote_tmp" <<'REMOTE'
+    python3 - "$live_manifest" "$cacert" "$expected_ver" "$expected_build" <<'PY'
+import hashlib, json, subprocess, sys
+
+manifest = json.loads(sys.argv[1])
+cacert = sys.argv[2]
+expected_ver = sys.argv[3]
+expected_build = int(sys.argv[4])
+assert manifest["version"] == expected_ver and manifest["build"] == expected_build, manifest
+
+for a in manifest["artifacts"]:
+    out = subprocess.check_output(
+        ["curl", "-fsSLI", "--max-redirs", "8", "--cacert", cacert,
+         "-A", "CloudTuneNX-OTA/1.0", a["url"]],
+        text=True,
+    )
+    cl = None
+    for line in out.splitlines():
+        if line.lower().startswith("content-length:"):
+            cl = int(line.split(":", 1)[1].strip())
+    assert cl == a["bytes"], f"{a['id']} Content-Length mismatch: {cl} != {a['bytes']}"
+    print(f"  OK {a['id']:10s} {a['bytes']:>10,} B  {a['url']}")
+
+# Spot-check actual downloaded bytes + SHA-256 on toolbox.json.
+tb = next(a for a in manifest["artifacts"] if a["id"] == "toolbox")
+tb_bytes = subprocess.check_output(
+    ["curl", "-fsSL", "--max-redirs", "8", "--cacert", cacert,
+     "-A", "CloudTuneNX-OTA/1.0", tb["url"]],
+)
+assert hashlib.sha256(tb_bytes).hexdigest() == tb["sha256"], "Live toolbox.json SHA-256 mismatch"
+print(f"Live OTA manifest verified: v{expected_ver}-b{expected_build}")
+PY
+}
+
+if [[ "$target" == "github" || "$target" == "both" ]]; then
+    command -v gh >/dev/null 2>&1 || { echo "gh CLI is required for --target github" >&2; exit 1; }
+    gh auth status >/dev/null 2>&1 || { echo "gh CLI is not authenticated" >&2; exit 1; }
+
+    gh_assets_dir="$tmp_stage/gh-assets"
+    mkdir -p "$gh_assets_dir"
+    cp "$tmp_stage/$release_id/CloudTune.nro" \
+       "$tmp_stage/$release_id/exefs.nsp" \
+       "$tmp_stage/$release_id/CloudTune.ovl" \
+       "$tmp_stage/$release_id/toolbox.json" \
+       "$tmp_stage/$release_id/cacert.pem" \
+       "$tmp_stage/$release_id/CloudTuneNX-${release_id}-sd.zip" \
+       "$tmp_stage/$release_id/SHA256SUMS" \
+       "$gh_assets_dir/"
+    if [[ -f "$tmp_stage/$release_id/$(basename "$forwarder_nsp")" ]]; then
+        cp "$tmp_stage/$release_id/$(basename "$forwarder_nsp")" "$gh_assets_dir/"
+    fi
+    cp "$tmp_stage/github-latest.json" "$tmp_stage/latest.json"
+
+    gh_title="CloudTune NX v${version}"
+    if [[ "$build_num" != "1" ]]; then
+        gh_title="CloudTune NX v${release_id}"
+    fi
+    gh_notes_args=()
+    if [[ -n "$notes_file" && -f "$notes_file" ]]; then
+        gh_notes_args=(--notes-file "$notes_file")
+    else
+        gh_notes_args=(--notes "${notes:-CloudTune NX ${version} (build ${build_num})}")
+    fi
+
+    echo "[2/4] Publishing GitHub Release ${gh_tag} on ${gh_repo}..."
+    if gh release view "$gh_tag" --repo "$gh_repo" >/dev/null 2>&1; then
+        echo "  Release ${gh_tag} already exists; uploading binary assets before latest.json..."
+        gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$gh_assets_dir/"*
+        gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$tmp_stage/latest.json"
+        gh release edit "$gh_tag" --repo "$gh_repo" --title "$gh_title" "${gh_notes_args[@]}" --draft=false --latest
+    else
+        echo "  Creating draft release ${gh_tag}, uploading assets, then publishing atomically..."
+        gh release create "$gh_tag" --repo "$gh_repo" --draft --title "$gh_title" "${gh_notes_args[@]}"
+        gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$gh_assets_dir/"*
+        gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$tmp_stage/latest.json"
+        gh release edit "$gh_tag" --repo "$gh_repo" --draft=false --latest
+    fi
+
+    echo "[3/4] Verifying live GitHub Releases HTTPS endpoints with bundled cacert.pem..."
+    verify_live_manifest "https://github.com/${gh_repo}/releases/latest/download/latest.json" "$version" "$build_num"
+fi
+
+if [[ "$target" == "aliyun" || "$target" == "both" ]]; then
+    remote_tmp="${remote_root}/releases/.staging-${release_id}-$$"
+    remote_final="${remote_root}/releases/${release_id}"
+
+    echo "[2/4] Uploading ${release_id} to ${ssh_host}:${remote_final}..."
+    ssh "$ssh_host" "bash -s" -- "$remote_root" "$remote_tmp" <<'REMOTE'
 set -euo pipefail
 mkdir -p "$1/releases"
 rm -rf "$2"
 mkdir -p "$2"
 REMOTE
-scp -q "$tmp_stage/$release_id/"* "${ssh_host}:${remote_tmp}/"
-scp -q "$tmp_stage/latest.json" "${ssh_host}:${remote_root}/latest.json.tmp.$$"
-scp -q "$tmp_stage/index.html" "${ssh_host}:${remote_root}/index.html.tmp.$$"
+    scp -q "$tmp_stage/$release_id/"* "${ssh_host}:${remote_tmp}/"
+    scp -q "$tmp_stage/aliyun-latest.json" "${ssh_host}:${remote_root}/latest.json.tmp.$$"
+    scp -q "$tmp_stage/index.html" "${ssh_host}:${remote_root}/index.html.tmp.$$"
 
-echo "[3/4] Verifying remote checksums and atomically activating release..."
-ssh "$ssh_host" "bash -s" -- "$remote_tmp" "$remote_final" "$remote_root" "$$" <<'REMOTE'
+    echo "[3/4] Verifying remote checksums and atomically activating Aliyun release..."
+    ssh "$ssh_host" "bash -s" -- "$remote_tmp" "$remote_final" "$remote_root" "$$" <<'REMOTE'
 set -euo pipefail
 remote_tmp="$1"
 remote_final="$2"
@@ -390,26 +514,6 @@ mv -f "${remote_root}/latest.json.tmp.${pid}" "${remote_root}/latest.json"
 mv -f "${remote_root}/index.html.tmp.${pid}" "${remote_root}/index.html"
 REMOTE
 
-echo "[4/4] Verifying live HTTPS endpoints with bundled cacert.pem..."
-live_manifest="$(curl -fsS --cacert "$cacert" "${base_url}/latest.json")"
-python3 - "$live_manifest" "$cacert" "$version" "$build_num" <<'PY'
-import json, subprocess, sys
-
-manifest = json.loads(sys.argv[1])
-cacert = sys.argv[2]
-expected_ver = sys.argv[3]
-expected_build = int(sys.argv[4])
-assert manifest["version"] == expected_ver and manifest["build"] == expected_build, manifest
-for a in manifest["artifacts"]:
-    out = subprocess.check_output(
-        ["curl", "-fsSI", "--cacert", cacert, a["url"]],
-        text=True,
-    )
-    cl = None
-    for line in out.splitlines():
-        if line.lower().startswith("content-length:"):
-            cl = int(line.split(":", 1)[1].strip())
-    assert cl == a["bytes"], f"{a['id']} Content-Length mismatch: {cl} != {a['bytes']}"
-    print(f"  OK {a['id']:10s} {a['bytes']:>10,} B  {a['url']}")
-print(f"Live OTA manifest verified: v{expected_ver}-b{expected_build}")
-PY
+    echo "[4/4] Verifying live Aliyun HTTPS endpoints with bundled cacert.pem..."
+    verify_live_manifest "${base_url}/latest.json" "$version" "$build_num"
+fi

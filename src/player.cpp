@@ -34,7 +34,7 @@ bool Player::connect_background() {
     if (stopped_ || local_) return false;
     const auto now = std::chrono::steady_clock::now();
     if (now < reconnect_at_) return false;
-    reconnect_at_ = now + std::chrono::seconds(2);
+    reconnect_at_ = now + std::chrono::milliseconds(500);
     const Result conn = ncmPlaybackInitialize();
     if (R_SUCCEEDED(conn)) { background_ = remote_seen_ = true; error_.clear(); return true; }
     u64 pid = 0;
@@ -195,6 +195,9 @@ NcmAirplayStatus Player::airplay_status_locked() {
         if (R_SUCCEEDED(ncmPlaybackGetStatus(&music))) {
             std::snprintf(res.message, sizeof(res.message), "Update background service");
             error_ = "当前后台服务不支持 AirPlay，请更新后台服务";
+        } else if (rc == MAKERESULT(Module_Libnx, LibnxError_Timeout) && ncmPlaybackIsActive()) {
+            res.version = NCM_AIRPLAY_VERSION;
+            std::snprintf(res.message, sizeof(res.message), "Background busy");
         } else {
             ncmPlaybackExit(); background_ = false; res.version = NCM_AIRPLAY_VERSION;
             std::snprintf(res.message, sizeof(res.message), "Background disconnected");

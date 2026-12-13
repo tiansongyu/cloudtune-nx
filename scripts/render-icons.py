@@ -16,7 +16,7 @@ svg = Rsvg.Handle.new_from_file(str(directory / "cloudtune.svg"))
 surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1024, 1024)
 context = cairo.Context(surface)
 # The NRO icon must be opaque, including the rounded-corner surround.
-context.set_source_rgb(230 / 255, 0, 38 / 255)
+context.set_source_rgb(11 / 255, 11 / 255, 15 / 255)
 context.paint()
 viewport = Rsvg.Rectangle()
 viewport.x = viewport.y = 0

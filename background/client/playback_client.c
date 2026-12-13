@@ -7,7 +7,8 @@
 
 static Handle g_service;
 static atomic_flag g_busy = ATOMIC_FLAG_INIT;
-static const u64 NormalTimeout = 150000000ull;
+static const u64 NormalTimeout = 500000000ull;
+static const u64 SwitchCommandTimeout = 1500000000ull;
 static Result g_connection_result, g_trace_result;
 static const char *g_connection_stage = "未连接", *g_trace_stage;
 static size_t g_trace_bytes;
@@ -105,7 +106,11 @@ bool ncmPlaybackIsActive(void) { if (!enter()) return false; const bool a = g_se
 static Result exchange(u32 cmd, const void *in, size_t in_sz, void *out, size_t out_sz) {
     if (out && out_sz) memset(out, 0, out_sz);
     if (!enter()) return busy();
-    const u64 timeout = cmd == NcmCommand_ClearQueue ? 5500000000ull : NormalTimeout;
+    const u64 timeout = cmd == NcmCommand_ClearQueue ? 5500000000ull
+                      : (cmd == NcmCommand_LoadQueue || cmd == NcmCommand_Next ||
+                         cmd == NcmCommand_Previous || cmd == NcmCommand_Stop)
+                            ? SwitchCommandTimeout
+                            : NormalTimeout;
     bool replied = false;
     Result rc = ncmIpcRequest(g_service, cmd, in, in_sz, out, out_sz, NULL, false, timeout, &replied);
     if (R_FAILED(rc) && !replied) closeService();

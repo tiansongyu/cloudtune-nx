@@ -9,7 +9,10 @@
 
 namespace netease::ota {
 
-inline constexpr const char *kDefaultManifestUrl = "https://8.138.199.108/cloudtune-ota/latest.json";
+inline constexpr const char *kDefaultManifestUrl =
+    "https://github.com/tiansongyu/cloudtune-nx/releases/latest/download/latest.json";
+inline constexpr const char *kLegacyAliyunManifestUrl =
+    "https://8.138.199.108/cloudtune-ota/latest.json";
 inline constexpr const char *kForwarderTargetNro = "sdmc:/switch/CloudTune/CloudTune.nro";
 inline constexpr uint64_t kMaxArtifactBytes = 128ULL * 1024 * 1024;
 inline constexpr uint64_t kMaxManifestBytes = 512ULL * 1024;
@@ -92,8 +95,8 @@ struct Config {
     std::string proxy;
     bool allow_insecure_http_for_tests = false;
     int max_boot_attempts = 2;
-    long connect_timeout_s = 10;
-    long transfer_timeout_s = 180;
+    long connect_timeout_s = 15;
+    long transfer_timeout_s = 300;
 };
 
 enum class BootAction {
@@ -103,6 +106,7 @@ enum class BootAction {
 };
 
 // Pure helpers exposed for deterministic testing.
+std::string normalize_manifest_url(const std::string &url);
 bool is_allowed_artifact_path(const std::string &rel_path);
 bool is_allowed_url(const std::string &url, bool allow_insecure_http_for_tests);
 bool is_valid_sha256_hex(const std::string &hex);

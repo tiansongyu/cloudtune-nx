@@ -2,6 +2,21 @@
 
 All notable changes to **CloudTune NX** are documented in this file.
 
+## [0.3.4] - 2026-12-13
+
+### Added
+- **Obsidian Acoustic 标志性黑胶应用图标重设计**：重构 [resources/icon/cloudtune.svg](resources/icon/cloudtune.svg) 并生成 512px PNG 与 256px Switch Baseline JPEG——全出血黑曜石阳极铝底盘、羽化光学黑胶高光盘面、精密同心微纹、音乐红蓝宝石中心盘与拉丝钛金属唱臂。
+
+### Changed
+- **OTA 更新源迁移至 GitHub Releases**：默认更新清单地址切换为 `https://github.com/tiansongyu/cloudtune-nx/releases/latest/download/latest.json`，无需自建中转服务器即可获得全球 CDN 分发与标准 CA 证书链校验。
+- **多跳重定向与网络超时加固**：将 OTA 客户端 `CURLOPT_MAXREDIRS` 提升至 `8`，延长连接与低速超时阈值，适配 GitHub Releases → `release-assets.githubusercontent.com` 重定向链路。
+- **平滑无感配置迁移**：已安装旧版（`v0.3.1`–`v0.3.3`）且曾写入旧 Aliyun 默认地址的 `ota_config.json` 会在启动时自动迁移到 GitHub Releases；用户手动填写的自定义镜像源保持不变。
+- **统一原子发布脚本 (`scripts/publish-ota.sh`)**：支持 `--target github`（默认，草稿上传全部产物后最后上传 `latest.json` 再原子发布）、`--target aliyun` 与 `--target both`，并内置 `cacert.pem` 实网重定向校验。
+
+### Fixed
+- **Switch 后台服务偶尔断连修复**：将后台 IPC 主线程优先级提升至 `44`（严格高于音频解码 `49` 与网络下载 `55`），避免在 Switch 单核 Core 3 负载突发时被饿死；放宽常规 IPC 超时（`150ms -> 500ms`）与切歌命令超时（`1500ms`），缩短重连间隔（`2s -> 500ms`），避免 AirPlay 轮询超时误拆主播放连接并降低非设置页轮询频次。
+- **换歌卡顿与播放缓冲抖动修复**：将 Switch `audout` 硬件缓冲槽位翻倍（`6 -> 12` 槽 / `512ms` DMA 缓冲）、切歌时保持音频输出设备常开免反复重建、新歌起播预缓冲提升至 `128 KiB`，并取消下载回调中每 4 KiB 一次的冗余 `fflush()` 刷盘风暴（改为按需读取前刷盘），大幅消除换歌与 SD 缓存竞争导致的音频卡顿。
+
 ## [0.3.3] - 2026-12-13
 
 ### Fixed

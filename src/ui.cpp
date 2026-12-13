@@ -180,8 +180,10 @@ MusicView::MusicView(Model &m, Player &p, ota::Updater *updater) : model_(m), pl
             if (const auto raw = storage::read_file(model_.directory() + "/ota_config.json"); !raw.empty()) {
                 const auto ota_prefs = Json::parse(raw);
                 auto_ota_ = ota_prefs.value("auto_ota", true);
-                const auto url = ota_prefs.value("manifest_url", std::string(ota::kDefaultManifestUrl));
-                if (!url.empty()) ota_url_ = url;
+                const auto saved_url = ota_prefs.value("manifest_url", std::string());
+                ota_url_ = ota::normalize_manifest_url(saved_url);
+                if (saved_url == ota::kLegacyAliyunManifestUrl)
+                    save_ota_preferences();
             }
         } catch (...) {}
         ota_->set_manifest_url(ota_url_);
@@ -258,8 +260,9 @@ void MusicView::stop_ota() {
 }
 void MusicView::save_ota_preferences() {
     try {
+        const std::string stored_url = (ota_url_ == ota::kDefaultManifestUrl) ? std::string() : ota_url_;
         storage::write_file(model_.directory() + "/ota_config.json",
-            Json{{"auto_ota", auto_ota_}, {"manifest_url", ota_url_}}.dump(2) + "\n");
+            Json{{"auto_ota", auto_ota_}, {"manifest_url", stored_url}}.dump(2) + "\n");
     } catch (...) {
         model_.report("OTA 设置保存失败，本次仍然生效");
     }
@@ -1424,7 +1427,10 @@ void MusicView::draw(NVGcontext *v, float x, float y, float w, float h, brls::St
         for (const auto &t : display_.queue) if (t.id == playback_.track_id) { visible.push_back(t); break; }
         model_.ensure_artwork(visible);
     }
-    if (now - last_airplay_poll_ > std::chrono::milliseconds(500)) { airplay_ = player_.airplay_status(); last_airplay_poll_ = now; }
+    const auto ap_interval = (display_.page == Page::Settings || airplay_.state == NcmAirplay_Playing)
+                                 ? std::chrono::milliseconds(1000)
+                                 : std::chrono::milliseconds(3000);
+    if (now - last_airplay_poll_ > ap_interval) { airplay_ = player_.airplay_status(); last_airplay_poll_ = now; }
     if (!reduced_motion_ && playback_.state == NcmPlayback_Playing)
         angle_ = std::fmod(angle_ + dt * (kFullTurn / kVinylPeriodSeconds), kFullTurn);
     tonearm_ += ((playback_.state == NcmPlayback_Playing ? .4f : .08f) - tonearm_) * (reduced_motion_ ? 1.f : std::min(1.f, dt * 12));

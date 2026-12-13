@@ -1,7 +1,7 @@
 {
   "name": "CloudTuneNX",
   "main_thread_stack_size": "0x00010000",
-  "main_thread_priority": 48,
+  "main_thread_priority": 44,
   "default_cpu_id": 3,
   "is_retail": true,
   "pool_partition": 2,
