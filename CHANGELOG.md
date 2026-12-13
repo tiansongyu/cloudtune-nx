@@ -2,6 +2,14 @@
 
 All notable changes to **CloudTune NX** are documented in this file.
 
+## [0.3.7] - 2026-12-13
+
+### Fixed
+- **渐进式流媒体起播预缓冲优化 & CI 冒烟修复**：将新曲初始预缓冲从 `128 KiB` 调整为 `64 KiB`（仍为原版 2 倍并配合 512 ms 硬件缓冲），兼顾抗卡顿余量与慢速网络下的快速切歌响应，修复 `scripts/test-host.sh` 慢速 HTTPS 渐进播放冒烟测试的 `next failed` 超时。
+
+### Changed
+- **精简中文 README**：参考 `robot_lab` 工程文档结构重构 [README.md](README.md)，精简为中文模块总览、目录树、按键表与构建发布速查。
+
 ## [0.3.6] - 2026-12-13
 
 ### Changed

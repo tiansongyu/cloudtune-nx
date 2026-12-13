@@ -477,7 +477,7 @@ struct Engine::Impl {
         return url;
     }
     void waitInitialDownload() {
-        constexpr uint64_t kPrebufferBytes = 131072; // 128 KiB (~3-4s MP3 runway before playback)
+        constexpr uint64_t kPrebufferBytes = 65536; // 64 KiB: 2x runway while preserving fast progressive start
         while (running && !interrupt && !cacheError && !downloadDone && downloaded < kPrebufferBytes)
             waitData(kPrebufferBytes);
     }

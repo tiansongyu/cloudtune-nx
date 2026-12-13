@@ -1,130 +1,96 @@
-<p align="center">
-  <img src="resources/icon/cloudtune.svg" width="120" height="120" alt="CloudTune NX">
-</p>
+# <img src="resources/icon/cloudtune.svg" width="32" height="32" align="absmiddle" alt="CloudTune NX"> CloudTune NX
 
-<h1 align="center">CloudTune NX</h1>
+[![Release](https://img.shields.io/github/v/release/tiansongyu/cloudtune-nx?color=FA2D48&label=Release)](https://github.com/tiansongyu/cloudtune-nx/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/tiansongyu/cloudtune-nx/ci.yml?branch=main&label=CI)](https://github.com/tiansongyu/cloudtune-nx/actions/workflows/ci.yml)
+[![Platform](https://img.shields.io/badge/Platform-Nintendo%20Switch-E60012.svg)](https://github.com/tiansongyu/cloudtune-nx)
+[![Atmosphere](https://img.shields.io/badge/Atmosph%C3%A8re-Sysmodule%20%2B%20Tesla-blue.svg)](docs/INSTALLING.md)
+[![License](https://img.shields.io/badge/License-GPL--3.0-yellow.svg)](LICENSE)
 
-<p align="center">
-  <strong>把一台黑胶 Hi-Fi 装进 Nintendo Switch。</strong><br>
-  边玩游戏，边听网易云音乐与 AirPlay 1。原生、流畅、全自动 OTA。
-</p>
+## 简介
 
-<p align="center">
-  <a href="https://github.com/tiansongyu/cloudtune-nx/releases/tag/v0.3.4"><img alt="Release v0.3.4" src="https://img.shields.io/github/v/release/tiansongyu/cloudtune-nx?color=FA2D48&label=release"></a>
-  <a href="https://github.com/tiansongyu/cloudtune-nx/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/tiansongyu/cloudtune-nx/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-GPL--3.0-1c1c24"></a>
-</p>
+**CloudTune NX** 是面向 Nintendo Switch（Atmosphère）的原生网易云音乐与 AirPlay 1 客户端。主界面与后台音频服务完全解耦，可在游玩其他游戏时持续播放背景音乐，并通过 Tesla / Ultrahand 覆盖层随时切歌和调节音量。
 
-<p align="center">
-  <a href="https://github.com/tiansongyu/cloudtune-nx/releases/download/v0.3.4/CloudTuneNX-0.3.4-b1-sd.zip"><strong>下载 v0.3.4 SD 卡整合包</strong></a> ·
-  <a href="https://github.com/tiansongyu/cloudtune-nx/releases/tag/v0.3.4">全部发布附件</a> ·
-  <a href="CHANGELOG.md">更新日志</a> ·
-  <a href="docs/INSTALLING.md">安装与排错</a>
-</p>
+| 模块 | 安装路径 | 说明 |
+| --- | --- | --- |
+| **主应用** | `switch/CloudTune/CloudTune.nro` | Obsidian Acoustic 界面、扫码登录/多账号、歌单/FM/搜索/云盘、MP3/AAC/FLAC 播放 |
+| **后台服务** | `atmosphere/contents/42000000004E434D/exefs.nsp` | 独立音频引擎与 AirPlay 1 接收，退出主应用或进入游戏后不中断播放 |
+| **游戏覆盖层** | `switch/.overlays/CloudTune.ovl` | Tesla / Ultrahand 快捷面板，游戏内查看播放状态、切歌、调音、切换循环 |
+| **性能提升模式** | 默认开启（设置页可开关） | 完整应用模式自动启用 CPU 1785 MHz 加速 + WLAN 优先；切回 HOME 或退出自动回落标准功耗 |
+| **自动 OTA** | `config/netease-switch/cacert.pem` | 阿里云 HTTPS 主源 + GitHub Releases 自动回退，SHA-256 校验与 `.bak` 事务回滚 |
 
-<p align="center">
-  <img src="docs/design/cloudtune-nx/native/player-1920.png" alt="CloudTune NX v0.3.4 黑胶播放器界面：黑曜石唱盘、空间歌词与播放控制" width="900">
-</p>
+| 播放器界面 | 发现界面 |
+| :---: | :---: |
+| <img src="docs/design/cloudtune-nx/native/player-1280.png" alt="播放器界面" width="420"> | <img src="docs/design/cloudtune-nx/native/discover-1280.png" alt="发现界面" width="420"> |
 
-<details>
-  <summary>查看发现音乐界面</summary>
-  <p align="center">
-    <img src="docs/design/cloudtune-nx/native/discover-1920.png" alt="CloudTune NX v0.3.4 发现音乐界面：Obsidian Acoustic 侧栏、每日推荐与歌单卡片" width="900">
-  </p>
-</details>
+## 安装
 
-<p align="center">
-  <sub>原生 Borealis 视图实拍（v0.3.4，演示数据，不含任何个人隐私资源）。</sub>
-</p>
+前置环境：运行 Atmosphère 的 Nintendo Switch；游戏内覆盖层需安装 Tesla / Ultrahand（`nx-ovlloader`）。
 
----
+1. 从 [GitHub Releases](https://github.com/tiansongyu/cloudtune-nx/releases/latest) 或 [阿里云下载页](https://8.138.199.108/cloudtune-ota/) 下载最新版 `CloudTuneNX-*-sd.zip`。
+2. 将压缩包合并解压至 SD 卡根目录，目录结构如下：
 
-## 为什么是 CloudTune NX
-
-- **Obsidian Acoustic 界面** — 面向 Switch OLED 与 TV 打造的黑曜石视觉系统：拉丝金属黑胶唱机、空间渐隐歌词、双层光学焦点环、动态均衡器，手柄与触屏同样顺手。
-- **游戏内独立后台音频** — 后台系统模块（`42000000004E434D`）与前台完全解耦。打开主程序按需自动拉起，退出返回桌面或进入游戏后音乐不中断；内置 12 槽 512 ms 硬件缓冲、高优先级 IPC 调度与 128 KiB 起播预缓冲，切歌不卡顿、长播不断连。
-- **Tesla / Ultrahand 游戏内覆盖层** — 随时在游戏里呼出 `CloudTune.ovl`，一眼查看黑胶转盘、服务状态灯与进度条，不切出游戏即可切歌、调音、切换循环模式。
-- **GitHub Releases 全自动 OTA** — 装好一次，以后无需插拔 SD 卡。启动自动校验 `latest.json` 与 SHA-256、增量下载、RomFS 自覆盖并热重启；任何异常自动从 `.bak` 事务回滚，启动连续失败自动自愈。
-- **AirPlay 1 无线投送** — 手机、Mac 与 Switch 处于同一局域网即可直接投送音频，无需登录网易云账号，支持后台持续接收。
-- **完整网易云体验** — 手机 App 扫码登录与本机多账号切换，涵盖发现、每日推荐、私人 FM、排行榜、搜索、歌单、专辑、歌手、电台、收藏与云盘；自动识别 MP3、FLAC、AAC（ADTS / M4A）流式播放与 SD 缓存。
-
----
-
-## 30 秒安装
-
-前置条件：运行 Atmosphère 的 Nintendo Switch、Homebrew Menu 与网络连接；游戏内快捷控制需另行安装 Tesla / Ultrahand 加载器（`nx-ovlloader`）。
-
-1. 下载 **[CloudTuneNX-0.3.4-b1-sd.zip](https://github.com/tiansongyu/cloudtune-nx/releases/download/v0.3.4/CloudTuneNX-0.3.4-b1-sd.zip)**（以及可选的 [SHA256SUMS](https://github.com/tiansongyu/cloudtune-nx/releases/download/v0.3.4/SHA256SUMS)）。
-2. 将压缩包内容**合并解压到 SD 卡根目录**，保持 `switch/`、`atmosphere/`、`config/` 目录结构。
-3. **重启 Switch**，使后台音频模块生效。
-4. 按住 **R** 打开任意游戏进入 Homebrew Menu（完整内存模式），启动 **CloudTune NX**。
-5. 进入「账号」用网易云音乐手机 App 扫码登录，点播歌曲。底部出现绿点 **「后台服务运行中」** 后，直接按 Home 退出主程序进入游戏即可继续听歌。
-
-```bash
-# 可选：校验安装包完整性
-sha256sum --check --ignore-missing SHA256SUMS
+```text
+sdmc:/
+├── switch/
+│   ├── CloudTune/CloudTune.nro
+│   └── .overlays/CloudTune.ovl
+├── atmosphere/contents/42000000004E434D/
+│   ├── exefs.nsp
+│   ├── toolbox.json
+│   └── flags/boot2.flag          # 可选：开机自启后台服务（默认按需启动）
+└── config/netease-switch/
+    └── cacert.pem                # 升级时请勿删除此目录（保存账号与配置）
 ```
 
-> **后台自启（可选）**：公开包默认按需启动以节省系统内存。如需开机即待命（例如随时 AirPlay 投送），在 SD 卡新建空文件 `atmosphere/contents/42000000004E434D/flags/boot2.flag` 后重启即可；如与其他常驻模块冲突无法开机，改名为 `boot2.flag.disabled` 即可恢复。
->
-> **保留数据**：手动覆盖升级时不要删除 `sd:/config/netease-switch/`（保存账号、设置与缓存）。
+3. **重启 Switch** 使后台系统模块生效。
+4. 按住 **R** 打开任意游戏进入 Homebrew Menu（完整应用模式），启动 **CloudTune NX**。
 
----
+### 桌面快捷方式 Forwarder（可选）
 
-## 自动 OTA 与桌面图标
-
-- **自动更新源**：`https://github.com/tiansongyu/cloudtune-nx/releases/latest/download/latest.json`（可在「设置 → 自动更新」手动检查、配置自定义 HTTPS 镜像源或一键回滚至上一版本）。
-- **桌面快捷方式 Forwarder（可选）**：[forwarder/](forwarder/) 提供基于 `nx-hbloader` 的轻量启动器，支持 OTA 热重载与 `.bak` 兜底。因 Nintendo Switch 签名密钥限制，需使用你本机导出的 `prod.keys` 本地打包：
+[forwarder/](forwarder/) 提供基于 `nx-hbloader` 的轻量启动器，支持 OTA 热重载与 `.bak` 兜底启动。使用本机导出的 `prod.keys` 本地打包：
 
 ```bash
 bash scripts/build-frontend-nsp.sh --keys /path/to/prod.keys
 ```
 
----
+## 使用
 
-## 操控一览
+- **后台听歌**：打开主程序后底部显示绿点「后台服务运行中」，点播歌曲后可直接按 Home 切回桌面或启动游戏；游戏内通过 Tesla / Ultrahand 呼出 `CloudTune.ovl` 控制播放。
+- **AirPlay 1**：在「设置 → AirPlay 1 接收」开启后，同局域网 iPhone / Mac 可直接无线投送音频，无需登录网易云账号。
+- **自动 OTA**：启动后自动静默检查更新，默认优先使用阿里云高速 HTTPS 源，失败时自动回退至 GitHub Releases，并可在「设置 → 软件更新 · OTA」手动检查、更换源或一键回滚。
 
-| 操作 | 按键 |
-| --- | --- |
-| 导航 / 确认 / 返回 | 方向键或左摇杆 / `A` / `B` |
-| 歌曲菜单、收藏与页面选项 | `X` |
-| 播放 / 暂停 | `Y` |
-| 上一首 / 下一首 | `L` / `R` |
-| 音量调节 | `ZL` / `ZR`（播放页支持 `↑` / `↓`） |
-| 全屏黑胶播放器 | `+` |
-| 快退 / 快进 10 秒（播放页） | `←` / `→` |
-| 退出应用 | `−` |
+| 按键 | 功能 | 按键 | 功能 |
+| --- | --- | --- | --- |
+| 方向键 / 左摇杆 | 导航 | `L` / `R` | 上一首 / 下一首 |
+| `A` / `B` | 确认 / 返回 | `ZL` / `ZR` | 音量减 / 音量加 |
+| `X` | 歌曲与页面选项 | `+` | 全屏播放器 / 收起 |
+| `Y` | 播放 / 暂停 | `−` | 退出应用 |
+| `←` / `→`（播放页） | 快退 / 快进 10 秒 | 触屏 | 点击与上下滑动 |
 
-支持全界面触控点击与滑动滚动。
+## 开发与构建
 
----
+```bash
+# 主机依赖与全量测试（Debug + 协议 + 音频流集成测试）
+./scripts/test-host.sh
 
-## 已知边界
+# Switch 交叉编译（Docker 工具链：CloudTune.nro / exefs.nsp / CloudTune.ovl）
+./scripts/docker-build.sh
 
-- **输出规格**：所有音源统一重采样输出为立体声 16-bit / 48 kHz（Hi-Res 选项不代表原格式直通）。
-- **AirPlay 1**：仅支持单发送端音频投送，不支持 AirPlay 2、多房间同步与画面镜像；投送与网易云共用输出，结束后原曲保持暂停位置。
-- **队列窗口**：后台单次队列上限 512 首，大歌单按当前播放位置窗口加载。
-- **服务与隐私**：版权、VIP、地区与试听规则由网易云音乐决定；本地 `config/netease-switch/` 中的凭据未做硬件保险库加密，切勿公开分享。
-- **验证范围**：主机 Debug / UBSan 全部 38 项测试与 Eden 模拟器端到端 OTA 均已验证；部分实机场景（休眠恢复、蓝牙耳机、底座热切换等）详见 [实机验收表](docs/HARDWARE_TESTING.md)。
+# 打包并校验公开归档
+./scripts/package.sh --release
+python3 scripts/verify-package.py dist/release
 
----
+# 双源原子发布（阿里云 OTA + GitHub Releases）
+bash scripts/publish-ota.sh
+```
 
-## 文档与构建
+## 已知限制与文档
 
-| 主题 | 入口 |
-| --- | --- |
-| 最新版本日志 | [CHANGELOG.md](CHANGELOG.md) · [v0.3.4 发布说明](docs/releases/v0.3.4.md) |
-| 安装、开机自启与恢复 | [安装指南](docs/INSTALLING.md) · [账号管理](docs/ACCOUNTS.md) · [AirPlay 1](docs/AIRPLAY.md) |
-| 架构与音频引擎 | [后台服务设计](docs/background/ARCHITECTURE.md) · [音频格式](docs/AUDIO_FORMATS.md) · [API 清单](docs/API_CATALOG.md) |
-| 构建、测试与发布 | [构建指南](docs/BUILDING.md) · [发布流程](docs/RELEASING.md) · [验证记录](docs/VALIDATION.md) |
-| 贡献与安全 | [贡献指南](CONTRIBUTING.md) · [安全说明](SECURITY.md) |
+- 所有音源统一重采样输出为立体声 16-bit / 48 kHz；后台单次队列上限 512 首；AirPlay 1 仅支持单发送端音频（不支持 AirPlay 2 / 视频镜像）。
+- 详细文档：[更新日志](CHANGELOG.md) · [安装与排错](docs/INSTALLING.md) · [账号管理](docs/ACCOUNTS.md) · [AirPlay 1](docs/AIRPLAY.md) · [架构设计](docs/background/ARCHITECTURE.md) · [构建指南](docs/BUILDING.md) · [发布流程](docs/RELEASING.md) · [安全说明](SECURITY.md)
 
----
+## 致谢与许可
 
-## 许可证与致谢
+主应用与后台引擎采用 [GPL-3.0-or-later](LICENSE)，Tesla 覆盖层采用 [GPL-2.0-only](overlay/vendor/libtesla/LICENSE)，第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-主应用与后台引擎遵循 [GPL-3.0-or-later](LICENSE)，独立覆盖层遵循 [GPL-2.0-only](overlay/vendor/libtesla/LICENSE)；完整第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-
-感谢 [Borealis](https://github.com/xfangfang/borealis)、[libnx](https://github.com/switchbrew/libnx)、[devkitPro](https://devkitpro.org)、[libtesla](https://github.com/WerWolv/libtesla)、[Switify](https://github.com/DomazinUS/Switify)、[netease-cloud-music-gtk](https://github.com/gmg137/netease-cloud-music-gtk) 及所有上游开源维护者。
-
-<sub>本项目为独立、非官方的开源工具，与网易公司及 Nintendo 无任何关联。</sub>
+感谢 [Borealis](https://github.com/xfangfang/borealis)、[libnx](https://github.com/switchbrew/libnx)、[devkitPro](https://devkitpro.org)、[libtesla](https://github.com/WerWolv/libtesla)、[Switify](https://github.com/DomazinUS/Switify) 与 [netease-cloud-music-gtk](https://github.com/gmg137/netease-cloud-music-gtk)。本项目为独立开源工具，与网易公司及 Nintendo 无关。
