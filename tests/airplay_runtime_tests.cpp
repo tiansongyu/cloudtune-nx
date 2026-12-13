@@ -48,9 +48,23 @@ int main() {
         playback::Runtime runtime({directory, ""});
         check(runtime.start(), "Runtime failed to start");
         auto status = runtime.airplay_status();
-        check(status.enabled && status.state == NcmAirplay_Ready, "Default-on receiver not ready");
+        check(!status.enabled && status.state == NcmAirplay_Disabled, "Default-off receiver was enabled");
         const auto first = Json::parse(storage::read_file(path));
         check(first.at("device_id").get<std::string>().size() == 12, "Stable receiver identity missing");
+        check(first.at("enabled") == false && first.at("default_off_migrated") == true,
+              "Default-off preference not persisted");
+        check(runtime.disconnect_airplay(), "Disabled receiver failed to disconnect");
+        check(runtime.set_airplay_enabled(true), "Enable failed");
+        check(runtime.airplay_status().enabled &&
+              runtime.airplay_status().state == NcmAirplay_Ready, "Enabled state mismatch");
+        check(Json::parse(storage::read_file(path)).at("enabled") == true &&
+              Json::parse(storage::read_file(path)).at("default_off_migrated") == true,
+              "Enable not persisted");
+        runtime.stop();
+        check(runtime.start(), "Runtime restart failed");
+        check(runtime.airplay_status().enabled &&
+              runtime.airplay_status().state == NcmAirplay_Ready,
+              "Restart ignored saved on preference");
         check(runtime.disconnect_airplay(), "Idle receiver failed to disconnect");
         check(runtime.set_airplay_enabled(false), "Disable failed");
         check(!runtime.airplay_status().enabled &&
@@ -94,7 +108,33 @@ int main() {
               "Concurrent controls left the receiver unavailable");
         runtime.stop();
 
+        // Legacy <= v0.3.8 configs auto-wrote {"enabled": true} without default_off_migrated;
+        // migrate them once to default-off while keeping device_id and honoring later user enable.
+        Json legacy{{"address", "127.0.0.1"}, {"port", availablePort()},
+                    {"advertise", false}, {"name", "CloudTune Legacy"},
+                    {"device_id", "021122334455"}, {"enabled", true}};
+        storage::write_file(path, legacy.dump());
+        playback::Runtime migrated({directory, ""});
+        check(migrated.start(), "Migrated runtime failed to start");
+        check(!migrated.airplay_status().enabled &&
+              migrated.airplay_status().state == NcmAirplay_Disabled,
+              "Legacy auto-enabled config was not migrated to default-off");
+        const auto savedMigrated = Json::parse(storage::read_file(path));
+        check(savedMigrated.at("enabled") == false &&
+              savedMigrated.at("default_off_migrated") == true &&
+              savedMigrated.at("device_id") == "021122334455",
+              "Legacy migration did not persist flag or preserve device_id");
+        check(migrated.set_airplay_enabled(true), "Post-migration enable failed");
+        check(migrated.airplay_status().state == NcmAirplay_Ready, "Post-migration receiver not ready");
+        migrated.stop();
+        check(migrated.start(), "Post-migration restart failed");
+        check(migrated.airplay_status().enabled &&
+              migrated.airplay_status().state == NcmAirplay_Ready,
+              "Post-migration user opt-in was not preserved");
+        migrated.stop();
+
         preferences["enabled"] = false;
+        preferences["default_off_migrated"] = true;
         storage::write_file(path, preferences.dump());
         playback::Runtime guarded({directory, "", canStartWork, trimMemory});
         allowWork = false;
@@ -112,6 +152,7 @@ int main() {
 
         preferences["name"] = "";
         preferences["enabled"] = true;
+        preferences["default_off_migrated"] = true;
         storage::write_file(path, preferences.dump());
         playback::Runtime invalid({directory, ""});
         check(invalid.start(), "Invalid tool config should not break music runtime");
@@ -138,7 +179,7 @@ int main() {
                   "Malformed AirPlay port was silently converted");
             malformed_port.stop();
         }
-        std::cout << "PASS: default-on, persistent switch/identity, listener lifecycle and error recovery\n";
+        std::cout << "PASS: default-off, legacy migration, persistent switch/identity, listener lifecycle and error recovery\n";
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';
         result = 1;

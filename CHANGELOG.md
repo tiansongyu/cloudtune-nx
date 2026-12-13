@@ -2,6 +2,11 @@
 
 All notable changes to **CloudTune NX** are documented in this file.
 
+## [0.3.9] - 2026-12-13
+
+### Changed
+- **AirPlay 1 接收改为默认关闭（含旧版一次性自动迁移）**：[background/runtime.cpp](background/runtime.cpp) 不再在后台服务启动时默认创建 AirPlay 接收器与常驻监听线程，并对 `v0.3.8` 及更早版本自动生成的 `airplay.json` 执行一次性默认关闭迁移（保留 `device_id` 与其他配置，用户后续在「设置 → AirPlay 1 接收」手动开启后会持久化生效）。关闭后可节省约 176 KiB 堆内占用、1 条常驻后台线程，并消除每 50 ms `poll()` / 每 3 秒 `nifm` IPC 唤醒及 UDP 5353 mDNS 组播开销。
+
 ## [0.3.8] - 2026-12-13
 
 ### Changed

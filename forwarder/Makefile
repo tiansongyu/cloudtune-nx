@@ -5,7 +5,7 @@ $(error "Please set DEVKITPRO in your environment")
 endif
 
 OUTPUT_DIR ?= $(CURDIR)/../build/forwarder
-APP_VERSION ?= 0.3.8
+APP_VERSION ?= 0.3.9
 APP_TITLE ?= CloudTune NX
 APP_AUTHOR ?= CloudTune NX contributors
 APP_TITLEID ?= 014E434D00000000

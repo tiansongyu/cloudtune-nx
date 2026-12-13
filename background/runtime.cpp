@@ -29,13 +29,14 @@ struct Runtime::Impl {
     mutable std::mutex control;
     std::unique_ptr<cloudtune::airplay::Receiver> receiver;
     std::atomic<bool> accepting{false};
-    bool running = false, enabled = true;
+    bool running = false, enabled = false;
     char settingsError[160]{};
     Json preferences = Json::object();
     cloudtune::airplay::Config airplay;
 
     void save() {
         preferences["enabled"] = enabled;
+        preferences["default_off_migrated"] = true;
         storage::write_file(config.directory + "/airplay.json", preferences.dump(2) + "\n");
     }
     void configure() {
@@ -44,7 +45,9 @@ struct Runtime::Impl {
             preferences = Json::parse(bytes, nullptr, false);
             if (!preferences.is_object()) throw std::runtime_error("Invalid airplay.json");
         }
-        enabled = preferences.value("enabled", true);
+        const bool savedEnabled = preferences.value("enabled", false);
+        const bool migrated = preferences.value("default_off_migrated", false);
+        enabled = migrated ? savedEnabled : false;
         std::string id = preferences.value("device_id", "");
         bool valid = id.size() == 12 && std::all_of(id.begin(), id.end(), [](unsigned char c) {
             return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
@@ -160,10 +163,12 @@ bool Runtime::set_airplay_enabled(bool enabled) {
     if (!impl_->running) return false;
     const bool prev = impl_->enabled;
     const auto prevPrefs = impl_->preferences;
+    const bool hadReceiver = static_cast<bool>(impl_->receiver);
     try {
         if (!impl_->receiver) { impl_->configure(); if (enabled) impl_->makeReceiver(); }
         impl_->enabled = enabled; impl_->save(); impl_->settingsError[0] = 0;
     } catch (const std::exception &e) {
+        if (!hadReceiver) impl_->receiver.reset();
         impl_->enabled = prev; impl_->preferences = prevPrefs; text(impl_->settingsError, e.what());
         return false;
     }

@@ -56,7 +56,7 @@ bash scripts/build-frontend-nsp.sh --keys /path/to/prod.keys
 ## 使用
 
 - **后台听歌**：打开主程序后底部显示绿点「后台服务运行中」，点播歌曲后可直接按 Home 切回桌面或启动游戏；游戏内通过 Tesla / Ultrahand 呼出 `CloudTune.ovl` 控制播放。
-- **AirPlay 1**：在「设置 → AirPlay 1 接收」开启后，同局域网 iPhone / Mac 可直接无线投送音频，无需登录网易云账号。
+- **AirPlay 1**：默认关闭以节省后台 Core 3、线程与 Wi-Fi 开销；在「设置 → AirPlay 1 接收」开启后，同局域网 iPhone / Mac 可直接无线投送音频，无需登录网易云账号。
 - **自动 OTA**：启动后自动从阿里云 HTTPS 静默检查并增量更新，并可在「设置 → 软件更新 · OTA」手动检查、更换源或一键回滚。
 
 | 按键 | 功能 | 按键 | 功能 |

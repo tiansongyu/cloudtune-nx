@@ -100,6 +100,7 @@ extern "C" Result __wrap_ncmIpcServerProcess(NcmIpcServer *, NcmIpcServerHandler
         if (!deadline) {
             deadline = armGetSystemTick() + armNsToTicks(60000000000ull);
             std::remove(NCM_CONFIG_DIRECTORY "/memory-codec.log");
+            runtime->set_airplay_enabled(true);
         }
         const auto airplay = runtime->airplay_status();
         if (airplay.state == NcmAirplay_Starting && armGetSystemTick() < deadline) {
