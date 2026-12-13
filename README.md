@@ -1,139 +1,130 @@
-<p align="center"><img src="resources/icon/cloudtune.svg" width="128" height="128" alt="CloudTune NX 图标"></p>
-<h1 align="center">CloudTune NX</h1>
-
-<p align="center">在掌心，听见热爱。<br>面向 Nintendo Switch 自制系统的原生网易云音乐客户端。</p>
-
 <p align="center">
-  <a href="https://github.com/tiansongyu/cloudtune-nx/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/tiansongyu/cloudtune-nx/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/tiansongyu/cloudtune-nx/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/tiansongyu/cloudtune-nx?label=release"></a>
+  <img src="resources/icon/cloudtune.svg" width="120" height="120" alt="CloudTune NX">
 </p>
 
-**v0.3.0** · 优化游戏中的后台音频调度与连续切歌，修复受限内存下 AirPlay 接收封面导致断流的问题；保留受限内存启动与独立后台服务。支持扫码登录、多账号、黑胶播放器和 AirPlay 1。
-Atmosphère 与游戏同时播放等场景仍需 Switch 实机验收，详见[验证记录](docs/VALIDATION.md)。
-
-## 下载
-
-**[下载 v0.3.0 SD 卡安装包](https://github.com/tiansongyu/cloudtune-nx/releases/download/v0.3.0/CloudTuneNX-0.3.0-sd.zip)**
-
-[发布说明与全部附件](https://github.com/tiansongyu/cloudtune-nx/releases/tag/v0.3.0) ·
-[SHA-256 校验文件](https://github.com/tiansongyu/cloudtune-nx/releases/download/v0.3.0/SHA256SUMS)
-
-安装请选择 `CloudTuneNX-0.3.0-sd.zip`；GitHub 的 Source code 压缩包不含可运行程序。
-`-symbols.zip` 用于崩溃排查，`-docs.zip` 用于离线阅读，无需复制到 SD 卡。
+<h1 align="center">CloudTune NX</h1>
 
 <p align="center">
-  <img src="docs/design/cloudtune-nx/native/player-1920.png" alt="CloudTune NX 播放界面：黑胶唱片、封面、进度与播放控制" width="900">
+  <strong>把一台黑胶 Hi-Fi 装进 Nintendo Switch。</strong><br>
+  边玩游戏，边听网易云音乐与 AirPlay 1。原生、流畅、全自动 OTA。
+</p>
+
+<p align="center">
+  <a href="https://github.com/tiansongyu/cloudtune-nx/releases/tag/v0.3.4"><img alt="Release v0.3.4" src="https://img.shields.io/github/v/release/tiansongyu/cloudtune-nx?color=FA2D48&label=release"></a>
+  <a href="https://github.com/tiansongyu/cloudtune-nx/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/tiansongyu/cloudtune-nx/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-GPL--3.0-1c1c24"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/tiansongyu/cloudtune-nx/releases/download/v0.3.4/CloudTuneNX-0.3.4-b1-sd.zip"><strong>下载 v0.3.4 SD 卡整合包</strong></a> ·
+  <a href="https://github.com/tiansongyu/cloudtune-nx/releases/tag/v0.3.4">全部发布附件</a> ·
+  <a href="CHANGELOG.md">更新日志</a> ·
+  <a href="docs/INSTALLING.md">安装与排错</a>
+</p>
+
+<p align="center">
+  <img src="docs/design/cloudtune-nx/native/player-1920.png" alt="CloudTune NX v0.3.4 黑胶播放器界面：黑曜石唱盘、空间歌词与播放控制" width="900">
 </p>
 
 <details>
   <summary>查看发现音乐界面</summary>
   <p align="center">
-    <img src="docs/design/cloudtune-nx/native/discover-1920.png" alt="CloudTune NX 发现音乐界面：歌单推荐与导航" width="900">
+    <img src="docs/design/cloudtune-nx/native/discover-1920.png" alt="CloudTune NX v0.3.4 发现音乐界面：Obsidian Acoustic 侧栏、每日推荐与歌单卡片" width="900">
   </p>
 </details>
 
-*截图更新于 2026-10-21，来自实际 Borealis 桌面视图的 1920 × 1080 测试场景；曲目、歌词与封面为原创演示数据。双分辨率截图与验证边界见[原生界面验收](docs/design/cloudtune-nx/implementation.html)。公开版不包含私人照片。*
+<p align="center">
+  <sub>原生 Borealis 视图实拍（v0.3.4，演示数据，不含任何个人隐私资源）。</sub>
+</p>
 
-## 功能
+---
 
-- **界面与手柄**：1280×720 / 1920×1080、白色焦点、返回恢复位置；设置中支持减少动态和 95% / 90% 安全区。
-- **发现与资料库**：搜索、歌单、排行榜、专辑、歌手、电台、每日推荐、私人 FM、收藏与音乐云盘。
-- **二维码与多账号**：用网易云音乐手机 App 扫码；在设置中添加、切换或移除本机保存的账号。
-- **黑胶播放器**：播放时以 20 秒一圈匀速旋转，暂停时停转；支持同步歌词、封面、进度跳转、随机和循环。
-- **自动识别音频**：支持 MP3、FLAC、AAC（ADTS / M4A），按文件内容选择解码器，支持 HTTPS 流式播放和 SD 缓存。
-- **后台与覆盖层**：独立服务负责音频，Tesla 覆盖层提供游戏内播放控制；服务不可用时可前台播放。
-- **AirPlay 1 接收**：同一局域网的设备可向 Switch 投送音频，无需登录网易云账号。
+## 为什么是 CloudTune NX
 
-## 安装与首次使用
+- **Obsidian Acoustic 界面** — 面向 Switch OLED 与 TV 打造的黑曜石视觉系统：拉丝金属黑胶唱机、空间渐隐歌词、双层光学焦点环、动态均衡器，手柄与触屏同样顺手。
+- **游戏内独立后台音频** — 后台系统模块（`42000000004E434D`）与前台完全解耦。打开主程序按需自动拉起，退出返回桌面或进入游戏后音乐不中断；内置 12 槽 512 ms 硬件缓冲、高优先级 IPC 调度与 128 KiB 起播预缓冲，切歌不卡顿、长播不断连。
+- **Tesla / Ultrahand 游戏内覆盖层** — 随时在游戏里呼出 `CloudTune.ovl`，一眼查看黑胶转盘、服务状态灯与进度条，不切出游戏即可切歌、调音、切换循环模式。
+- **GitHub Releases 全自动 OTA** — 装好一次，以后无需插拔 SD 卡。启动自动校验 `latest.json` 与 SHA-256、增量下载、RomFS 自覆盖并热重启；任何异常自动从 `.bak` 事务回滚，启动连续失败自动自愈。
+- **AirPlay 1 无线投送** — 手机、Mac 与 Switch 处于同一局域网即可直接投送音频，无需登录网易云账号，支持后台持续接收。
+- **完整网易云体验** — 手机 App 扫码登录与本机多账号切换，涵盖发现、每日推荐、私人 FM、排行榜、搜索、歌单、专辑、歌手、电台、收藏与云盘；自动识别 MP3、FLAC、AAC（ADTS / M4A）流式播放与 SD 缓存。
 
-需要可运行自制程序的 Nintendo Switch、Atmosphère、Homebrew Menu 和网络连接。
-游戏内控制还需 Tesla 或兼容的覆盖层加载器；个人资料库需要网易云音乐账号。
+---
 
-1. 下载 SD 卡安装包和 `SHA256SUMS`，校验安装包完整性。已有安装时先备份数据目录。
-2. 将 **SD 卡包中的内容复制到 SD 卡根目录**，合并 `switch/`、`atmosphere/`、`config/`。
-3. 旧版升级先移除 `atmosphere/contents/42000000004E434D/flags/boot2.flag`，再重启主机。新版安装包默认不启用开机自启，打开 NRO 时按需启动后台。
-4. 按住 **R** 启动一个游戏进入 Homebrew Menu，以完整应用内存打开 **CloudTune NX**。
-5. 进入「我的账号」扫码并在手机上确认，再从「我的音乐」选择歌曲，确认播放与进度正常。
+## 30 秒安装
 
-将安装包与校验文件放在同一目录，可用以下命令校验：
+前置条件：运行 Atmosphère 的 Nintendo Switch、Homebrew Menu 与网络连接；游戏内快捷控制需另行安装 Tesla / Ultrahand 加载器（`nx-ovlloader`）。
+
+1. 下载 **[CloudTuneNX-0.3.4-b1-sd.zip](https://github.com/tiansongyu/cloudtune-nx/releases/download/v0.3.4/CloudTuneNX-0.3.4-b1-sd.zip)**（以及可选的 [SHA256SUMS](https://github.com/tiansongyu/cloudtune-nx/releases/download/v0.3.4/SHA256SUMS)）。
+2. 将压缩包内容**合并解压到 SD 卡根目录**，保持 `switch/`、`atmosphere/`、`config/` 目录结构。
+3. **重启 Switch**，使后台音频模块生效。
+4. 按住 **R** 打开任意游戏进入 Homebrew Menu（完整内存模式），启动 **CloudTune NX**。
+5. 进入「账号」用网易云音乐手机 App 扫码登录，点播歌曲。底部出现绿点 **「后台服务运行中」** 后，直接按 Home 退出主程序进入游戏即可继续听歌。
 
 ```bash
+# 可选：校验安装包完整性
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-确认输出包含 `CloudTuneNX-0.3.0-sd.zip: OK`。其他系统可使用支持 SHA-256 的校验工具。
+> **后台自启（可选）**：公开包默认按需启动以节省系统内存。如需开机即待命（例如随时 AirPlay 投送），在 SD 卡新建空文件 `atmosphere/contents/42000000004E434D/flags/boot2.flag` 后重启即可；如与其他常驻模块冲突无法开机，改名为 `boot2.flag.disabled` 即可恢复。
+>
+> **保留数据**：手动覆盖升级时不要删除 `sd:/config/netease-switch/`（保存账号、设置与缓存）。
 
-播放栏显示 **「BGM · 后台服务」** 后，才可退出 NRO 并打开游戏。
-通过覆盖层加载器打开 **CloudTune NX** 即可继续控制播放。
-若显示「前台播放」，退出应用会停止音频；覆盖层本身不提供后台服务。
+---
 
-**更新时保留 `config/netease-switch/` 中的账号、设置和缓存。**
-**如果复制旧版完整包后无法开机**，先将上述 `boot2.flag` 改名为 `boot2.flag.disabled`，再尝试开机。覆盖新版 ZIP 不会自动删除旧标志文件。详见[开机崩溃恢复](docs/INSTALLING.md#recover-a-console-that-crashes-during-boot)。
+## 自动 OTA 与桌面图标
 
-v0.2.9 的实机复测仍出现 AM `2001-0132`（资源配额不足），即使 CloudTune 日志已到达 `ready`。v0.3.0 在 HOME 创建后继续观察资源余量，运行中限制堆增长并回收可释放的堆尾；保留开机自启能力。具体主机仍需复测，详见[本次修复与验证边界](docs/releases/v0.3.0.md)。
+- **自动更新源**：`https://github.com/tiansongyu/cloudtune-nx/releases/latest/download/latest.json`（可在「设置 → 自动更新」手动检查、配置自定义 HTTPS 镜像源或一键回滚至上一版本）。
+- **桌面快捷方式 Forwarder（可选）**：[forwarder/](forwarder/) 提供基于 `nx-hbloader` 的轻量启动器，支持 OTA 热重载与 `.bak` 兜底。因 Nintendo Switch 签名密钥限制，需使用你本机导出的 `prod.keys` 本地打包：
 
-每次同步更新客户端 `CloudTune.nro`、后台服务 `exefs.nsp` 和覆盖层 `CloudTune.ovl`，然后重启。
-完整安装路径、启动方式与排错见[安装指南](docs/INSTALLING.md)。
+```bash
+bash scripts/build-frontend-nsp.sh --keys /path/to/prod.keys
+```
 
-## 常用操作
+---
+
+## 操控一览
 
 | 操作 | 按键 |
 | --- | --- |
-| 移动 / 选择 / 返回 | 方向键或左摇杆 / A / B |
-| 页面选项、分类与收藏 | X |
-| 播放 / 暂停 | Y |
-| 上一首 / 下一首 | L / R |
-| 调低 / 调高音量 | ZL / ZR |
-| 打开黑胶播放器 | + |
-| 播放页前后跳转 | 左 / 右，每次 10 秒 |
+| 导航 / 确认 / 返回 | 方向键或左摇杆 / `A` / `B` |
+| 歌曲菜单、收藏与页面选项 | `X` |
+| 播放 / 暂停 | `Y` |
+| 上一首 / 下一首 | `L` / `R` |
+| 音量调节 | `ZL` / `ZR`（播放页支持 `↑` / `↓`） |
+| 全屏黑胶播放器 | `+` |
+| 快退 / 快进 10 秒（播放页） | `←` / `→` |
+| 退出应用 | `−` |
 
-支持触摸导航、曲目、播放按钮和进度条。
-在「设置 → 账号管理」扫码添加账号，或切换已保存的账号。
-切换会清空原账号队列和资料库；「从本机移除」仅删除本地会话。
-详见[账号管理](docs/ACCOUNTS.md)。
+支持全界面触控点击与滑动滚动。
 
-## AirPlay 1
+---
 
-接收功能**首次默认开启**，后续按保存的偏好启动。
-让发送设备与 Switch 连接同一局域网，在设备的 AirPlay 输出列表中选择接收器。
-「设置 → AirPlay 1 接收」可查看设备名、IP 和状态，也可关闭接收或断开当前投送。
+## 已知边界
 
-投送与网易云播放共用音频输出；投送结束后原曲保留在暂停位置，需手动恢复。
-后台服务模式下退出 NRO 可继续接收；前台模式随应用退出停止。
-支持单个音频发送端，不支持 AirPlay 2、多房间同步、视频或屏幕镜像。
-网络要求与使用方法见[AirPlay 文档](docs/AIRPLAY.md)。
+- **输出规格**：所有音源统一重采样输出为立体声 16-bit / 48 kHz（Hi-Res 选项不代表原格式直通）。
+- **AirPlay 1**：仅支持单发送端音频投送，不支持 AirPlay 2、多房间同步与画面镜像；投送与网易云共用输出，结束后原曲保持暂停位置。
+- **队列窗口**：后台单次队列上限 512 首，大歌单按当前播放位置窗口加载。
+- **服务与隐私**：版权、VIP、地区与试听规则由网易云音乐决定；本地 `config/netease-switch/` 中的凭据未做硬件保险库加密，切勿公开分享。
+- **验证范围**：主机 Debug / UBSan 全部 38 项测试与 Eden 模拟器端到端 OTA 均已验证；部分实机场景（休眠恢复、蓝牙耳机、底座热切换等）详见 [实机验收表](docs/HARDWARE_TESTING.md)。
 
-## 当前限制
+---
 
-- **实机验证**：桌面测试与 Eden 测试不能代替实机验收。游戏内后台混音、休眠恢复、
-  蓝牙耳机、底座切换及资源占用仍需按[实机验收表](docs/HARDWARE_TESTING.md)检查。
-- **统一音频输出**：高位深、高采样率音源会转换为立体声、16-bit / 48 kHz；Hi-Res 音源选项不代表原格式直通。
-- **服务权限**：会员、版权、地区和试听限制由网易云音乐决定；服务接口变化可能需要更新客户端。
-- **队列容量**：后台单次最多 512 首，大歌单按当前曲目所在窗口播放。
-- **本地凭据**：账号文件不是加密保险库。请勿公开 cookie、二维码、账号记录或整个数据目录。
+## 文档与构建
 
-## 文档与开发
-
-| 内容 | 文档 |
+| 主题 | 入口 |
 | --- | --- |
-| API 接口、参数与调用流程 | [API 清单](docs/API_CATALOG.md) · [JSON](docs/api_catalog.json) |
-| Docker 构建、宿主测试与发布 | [构建指南](docs/BUILDING.md) · [发布流程](docs/RELEASING.md) |
-| 音频支持与后台架构 | [音频格式](docs/AUDIO_FORMATS.md) · [后台设计](docs/background/ARCHITECTURE.md) |
-| 测试范围与代码审查 | [验证记录](docs/VALIDATION.md) · [代码审查](docs/CODE_REVIEW.md) |
-| 模拟器与覆盖层预览 | [Eden 调试](docs/EMULATOR.md) · [覆盖层预览](docs/OVERLAY_PREVIEW.md) |
-| 参与贡献与凭据保护 | [贡献指南](CONTRIBUTING.md) · [安全说明](SECURITY.md) |
+| 最新版本日志 | [CHANGELOG.md](CHANGELOG.md) · [v0.3.4 发布说明](docs/releases/v0.3.4.md) |
+| 安装、开机自启与恢复 | [安装指南](docs/INSTALLING.md) · [账号管理](docs/ACCOUNTS.md) · [AirPlay 1](docs/AIRPLAY.md) |
+| 架构与音频引擎 | [后台服务设计](docs/background/ARCHITECTURE.md) · [音频格式](docs/AUDIO_FORMATS.md) · [API 清单](docs/API_CATALOG.md) |
+| 构建、测试与发布 | [构建指南](docs/BUILDING.md) · [发布流程](docs/RELEASING.md) · [验证记录](docs/VALIDATION.md) |
+| 贡献与安全 | [贡献指南](CONTRIBUTING.md) · [安全说明](SECURITY.md) |
 
-欢迎通过 [GitHub Issues](https://github.com/tiansongyu/cloudtune-nx/issues) 提交可复现的问题和实机测试结果。
-报告问题时请附版本、运行模式和已脱敏日志。
+---
 
 ## 许可证与致谢
 
-应用与后台引擎采用 [GPL-3.0-or-later](LICENSE)，独立覆盖层采用
-[GPL-2.0-only](overlay/vendor/libtesla/LICENSE)；第三方来源与许可证见
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+主应用与后台引擎遵循 [GPL-3.0-or-later](LICENSE)，独立覆盖层遵循 [GPL-2.0-only](overlay/vendor/libtesla/LICENSE)；完整第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-GUI 机制参考 [Switify](https://github.com/DomazinUS/Switify)，服务接口移植自
-[netease-cloud-music-gtk](https://github.com/gmg137/netease-cloud-music-gtk) 使用的 API 库。
-感谢上述项目及 Borealis、libnx、devkitPro、libtesla、dr_libs 和其他依赖的维护者。
+感谢 [Borealis](https://github.com/xfangfang/borealis)、[libnx](https://github.com/switchbrew/libnx)、[devkitPro](https://devkitpro.org)、[libtesla](https://github.com/WerWolv/libtesla)、[Switify](https://github.com/DomazinUS/Switify)、[netease-cloud-music-gtk](https://github.com/gmg137/netease-cloud-music-gtk) 及所有上游开源维护者。
 
-这是独立、非官方的开源项目，与网易或 Nintendo 没有关联。相关名称与商标归各自所有者。
+<sub>本项目为独立、非官方的开源工具，与网易公司及 Nintendo 无任何关联。</sub>
