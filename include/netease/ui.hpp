@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include "netease/memories.hpp"
 #include "netease/model.hpp"
+#include "netease/ota.hpp"
 #include "netease/player.hpp"
 #include "netease/ui_layout.hpp"
 #include "qrcodegen.hpp"
+#include <atomic>
 #include <borealis.hpp>
 #include <chrono>
 #include <map>
+#include <mutex>
 #include <optional>
+#include <thread>
 
 namespace netease {
 class MusicView : public brls::View {
   public:
-    MusicView(Model &model, Player &player);
+    MusicView(Model &model, Player &player, ota::Updater *updater = nullptr);
     ~MusicView() override;
+    void stop_ota();
     void draw(NVGcontext *, float, float, float, float, brls::Style, brls::FrameContext *) override;
     void navigate(int direction);
     void activate();
@@ -25,7 +29,6 @@ class MusicView : public brls::View {
     void back();
     void confirm_exit();
     void display_options();
-    void open_memories();
     void save_preferences();
     void remember(const Snapshot &);
     void reconcile(const Snapshot &);
@@ -47,6 +50,10 @@ class MusicView : public brls::View {
     void account_tools();
     void account_actions(uint64_t user_id);
     void airplay_tools();
+    void ota_tools();
+    void start_ota_check(bool manual);
+    void save_ota_preferences();
+    void poll_ota_relaunch();
     void options(const std::string &, const std::vector<std::string> &, std::function<void(int)>,
                  int selected = 0);
     void paint_sidebar(NVGcontext *, const Snapshot &);
@@ -64,6 +71,16 @@ class MusicView : public brls::View {
     void button(NVGcontext *, float, float, float, const std::string &, bool selected = false);
     Model &model_;
     Player &player_;
+    ota::Updater *ota_ = nullptr;
+    bool auto_ota_ = true;
+    bool boot_confirmed_ = false;
+    bool auto_ota_started_ = false;
+    std::string ota_url_ = ota::kDefaultManifestUrl;
+    std::atomic<bool> ota_cancel_{false}, ota_running_{false}, ota_relaunch_pending_{false};
+    std::mutex ota_mutex_;
+    ota::Status ota_status_;
+    std::chrono::steady_clock::time_point ota_relaunch_at_{}, ota_auto_at_{};
+    std::thread ota_thread_;
     NcmPlaybackStatus playback_{};
     NcmAirplayStatus airplay_{};
     Snapshot display_;
@@ -76,7 +93,6 @@ class MusicView : public brls::View {
     uint64_t artwork_frame_ = 0;
     int current_artwork_texture_ = 0;
     int app_icon_ = -1;
-    PersonalPhotos memories_;
     std::unique_ptr<qrcodegen::QrCode> qr_;
     std::string qr_source_;
     int selection_ = 0, scroll_ = 0, nav_ = 0;
@@ -89,7 +105,6 @@ class MusicView : public brls::View {
         MediaKind kind;
     };
     std::optional<PlayFirstRequest> play_first_;
-    bool photo_background_ = true;
     float safe_scale_ = 1;
     struct Bookmark {
         int selection = 0, scroll = 0, header = 0;

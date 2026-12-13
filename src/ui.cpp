@@ -1,286 +1,208 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "netease/ui.hpp"
 #include "netease/storage.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 
 namespace netease {
 namespace {
-const NVGcolor bg = nvgRGB(16, 17, 20), panel = nvgRGB(27, 29, 34), raised = nvgRGB(41, 43, 50);
-const NVGcolor white = nvgRGB(245, 243, 239), muted = nvgRGB(172, 174, 183),
-               red = nvgRGB(255, 75, 87), selected_text = nvgRGB(255, 136, 147),
-               selected_bg = nvgRGB(53, 33, 39);
-const char *labels[] = {"发现音乐", "排行榜",   "搜索",     "我的音乐",
-                        "正在播放", "播放队列", "我的账号", "设置"};
-enum SettingRow {
-    AccountSetting,
-    QualitySetting,
-    ProxySetting,
-    AirplaySetting,
-    StopSetting,
-    ExitSetting,
-    SettingsCount
-};
-constexpr int NavOrder[] = {0, 1, 2, 3, 4, 5, 7, 6};
-constexpr float NavTop[] = {131, 179, 227, 299, 347, 395, 473, 525};
-// NetEase's official mobile song page uses a 20-second linear turn.
-constexpr float FullTurn = 6.2831853f, VinylPeriodSeconds = 20.f;
-ui::Rect nav_rect(int index) {
-    return {24, NavTop[index], 160, 40};
-}
-std::string media_key(const Media &m) {
-    return std::to_string(static_cast<int>(m.kind)) + ":" + std::to_string(m.id);
-}
+// Obsidian Acoustic Design System — Cupertino Hi-Fi Craft for Switch OLED & TV
+const NVGcolor kBg = nvgRGB(10, 10, 12);
+const NVGcolor kSidebar = nvgRGB(16, 16, 20);
+const NVGcolor kPanel = nvgRGB(22, 22, 27);
+const NVGcolor kRaised = nvgRGB(33, 33, 40);
+const NVGcolor kDock = nvgRGB(19, 19, 24);
+const NVGcolor kFooter = nvgRGB(13, 13, 16);
+const NVGcolor kWhite = nvgRGB(245, 245, 247);
+const NVGcolor kMuted = nvgRGB(152, 152, 162);
+const NVGcolor kSubtle = nvgRGB(104, 104, 114);
+const NVGcolor kRed = nvgRGB(250, 45, 72);
+const NVGcolor kSelText = nvgRGB(255, 77, 100);
+const NVGcolor kSelBg = nvgRGBA(250, 45, 72, 34);
+const NVGcolor kHairline = nvgRGBA(255, 255, 255, 18);
+const NVGcolor kHairlineStrong = nvgRGBA(255, 255, 255, 42);
+const NVGcolor kMint = nvgRGB(50, 215, 75);
+const NVGcolor kAmber = nvgRGB(255, 184, 77);
+
+constexpr const char *kLabels[] = {"发现", "排行榜", "搜索", "资料库", "正在播放", "队列", "账号", "设置"};
+enum SettingRow { AccountSetting, QualitySetting, ProxySetting, AirplaySetting, StopSetting, ExitSetting, SettingsCount };
+constexpr int kNavOrder[] = {0, 1, 2, 3, 4, 5, 7, 6};
+constexpr float kNavTop[] = {131, 179, 227, 299, 347, 395, 473, 525};
+constexpr float kFullTurn = 6.2831853f, kVinylPeriodSeconds = 20.f;
+struct QualityOption { const char *id, *label; };
+constexpr QualityOption kQualities[] = {
+    {"standard", "标准 · 128 kbps"}, {"higher", "较高 · 192 kbps"}, {"exhigh", "极高 · 320 kbps"},
+    {"lossless", "无损 · FLAC"},     {"hires", "Hi-Res · FLAC"},    {"jyeffect", "高清环绕"},
+    {"sky", "沉浸环绕"},              {"jymaster", "超清母带"}};
+
+ui::Rect nav_rect(int i) { return {20, kNavTop[i], 168, 40}; }
+std::string media_key(const Media &m) { return std::to_string(int(m.kind)) + ":" + std::to_string(m.id); }
 std::string view_key(const Snapshot &s) {
-    return std::to_string(static_cast<int>(s.page)) + ":" +
-           (s.collection ? std::to_string(s.collection_id) : "root") + ":" +
-           std::to_string(static_cast<int>(s.collection_kind)) + ":" +
-           std::to_string(s.search_type) + ":" + s.search_query + ":" + s.title;
+    return std::to_string(int(s.page)) + ":" + (s.collection ? std::to_string(s.collection_id) : "root") + ":" +
+           std::to_string(int(s.collection_kind)) + ":" + std::to_string(s.search_type) + ":" + s.search_query + ":" + s.title;
 }
-float ease(float time, float duration) {
-    const float t = std::clamp(time / duration, 0.f, 1.f);
-    return 1 - (1 - t) * (1 - t) * (1 - t);
+float ease(float t, float dur) { const float u = 1.f - std::clamp(t / dur, 0.f, 1.f); return 1.f - u * u * u; }
+int account_rows(const Snapshot &s) { return s.user_id ? 3 : 2; }
+bool grid(const Snapshot &s) { return !s.items.empty() && s.items.front().kind != MediaKind::Song; }
+std::string quality_name(const std::string &q) {
+    const std::string norm = q == "extreme" ? "exhigh" : q;
+    for (const auto &o : kQualities) if (norm == o.id) return o.label;
+    return kQualities[0].label;
 }
-int account_rows(const Snapshot &s) {
-    return s.user_id ? 3 : 2;
+const char *airplay_state(const NcmAirplayStatus &s) {
+    if (s.version != NCM_AIRPLAY_VERSION) return "请更新后台服务";
+    static constexpr const char *kNames[] = {"已关闭", "正在启动", "等待连接", "设备已连接", "正在接收音频", "服务异常"};
+    return s.state <= NcmAirplay_Error ? kNames[s.state] : "状态未知";
 }
-std::string quality_name(const std::string &quality) {
-    if (quality == "higher")
-        return "较高 · 192 kbps";
-    if (quality == "exhigh" || quality == "extreme")
-        return "极高 · 320 kbps";
-    if (quality == "lossless")
-        return "无损 · FLAC";
-    if (quality == "hires")
-        return "Hi-Res · FLAC";
-    if (quality == "jyeffect")
-        return "高清环绕";
-    if (quality == "sky")
-        return "沉浸环绕";
-    if (quality == "jymaster")
-        return "超清母带";
-    return "标准 · 128 kbps";
+template <size_t N> std::string status_text(const char (&v)[N]) {
+    const auto *end = static_cast<const char *>(std::memchr(v, '\0', N));
+    return std::string(v, end ? size_t(end - v) : N);
 }
-const char *airplay_state(const NcmAirplayStatus &status) {
-    if (status.version != NCM_AIRPLAY_VERSION)
-        return "请更新后台服务";
-    switch (status.state) {
-    case NcmAirplay_Disabled:
-        return "已关闭";
-    case NcmAirplay_Starting:
-        return "正在启动";
-    case NcmAirplay_Ready:
-        return "等待连接";
-    case NcmAirplay_Connected:
-        return "设备已连接";
-    case NcmAirplay_Playing:
-        return "正在接收音频";
-    case NcmAirplay_Error:
-        return "服务异常";
-    default:
-        return "状态未知";
-    }
+bool airplay_source(const NcmPlaybackStatus &s) {
+    return !s.track_id && s.state != NcmPlayback_Stopped && status_text(s.message).rfind("AirPlay ", 0) == 0;
 }
-template <size_t N> std::string status_text(const char (&value)[N]) {
-    const char *end = static_cast<const char *>(std::memchr(value, '\0', N));
-    return std::string(value, end ? static_cast<size_t>(end - value) : N);
+std::string track_artwork(const Snapshot &s, const NcmPlaybackStatus &p) {
+    if (!airplay_source(p))
+        for (const auto &m : s.queue) if (m.id == p.track_id) return m.cover;
+    return {};
 }
-bool airplay_source(const NcmPlaybackStatus &status) {
-    // The music ABI remains unchanged. The engine marks every external-source
-    // state, including local pause and output failure, with this prefix.
-    // Receiver Playing alone cannot tell whether local audio is paused.
-    return status.track_id == 0 && status.state != NcmPlayback_Stopped &&
-           status_text(status.message).rfind("AirPlay ", 0) == 0;
+void rect(NVGcontext *v, float x, float y, float w, float h, NVGcolor c, float r = 0) {
+    nvgBeginPath(v); if (r) nvgRoundedRect(v, x, y, w, h, r); else nvgRect(v, x, y, w, h);
+    nvgFillColor(v, c); nvgFill(v);
 }
-void rect(NVGcontext *v, float x, float y, float w, float h, NVGcolor color, float r = 0) {
+void stroke_rect(NVGcontext *v, float x, float y, float w, float h, float r, NVGcolor c, float sw = 1.f) {
     nvgBeginPath(v);
-    if (r)
-        nvgRoundedRect(v, x, y, w, h, r);
-    else
-        nvgRect(v, x, y, w, h);
-    nvgFillColor(v, color);
+    if (r > 0) nvgRoundedRect(v, x + .5f, y + .5f, w - 1.f, h - 1.f, std::max(0.f, r - .5f));
+    else nvgRect(v, x + .5f, y + .5f, w - 1.f, h - 1.f);
+    nvgStrokeColor(v, c); nvgStrokeWidth(v, sw); nvgStroke(v);
+}
+void glass_panel(NVGcontext *v, float x, float y, float w, float h, float r, NVGcolor fill, NVGcolor rim = kHairline) {
+    rect(v, x, y, w, h, fill, r);
+    stroke_rect(v, x, y, w, h, r, rim, 1.f);
+}
+void soft_shadow(NVGcontext *v, float x, float y, float w, float h, float r, float blur = 22.f, unsigned char alpha = 120) {
+    nvgBeginPath(v);
+    nvgRect(v, x - blur, y - blur, w + blur * 2, h + blur * 2 + 8);
+    nvgFillPaint(v, nvgBoxGradient(v, x, y + 6, w, h, r, blur, nvgRGBA(0, 0, 0, alpha), nvgRGBA(0, 0, 0, 0)));
     nvgFill(v);
 }
-void circle(NVGcontext *v, float x, float y, float r, NVGcolor color) {
-    nvgBeginPath(v);
-    nvgCircle(v, x, y, r);
-    nvgFillColor(v, color);
-    nvgFill(v);
+void fill_paint(NVGcontext *v, float x, float y, float w, float h, float r, NVGpaint p) {
+    nvgBeginPath(v); if (r) nvgRoundedRect(v, x, y, w, h, r); else nvgRect(v, x, y, w, h);
+    nvgFillPaint(v, p); nvgFill(v);
 }
-void line(NVGcontext *v, float x, float y, float x2, float y2, NVGcolor color, float width = 1) {
-    nvgBeginPath(v);
-    nvgMoveTo(v, x, y);
-    nvgLineTo(v, x2, y2);
-    nvgStrokeColor(v, color);
-    nvgStrokeWidth(v, width);
-    nvgStroke(v);
+void circle(NVGcontext *v, float x, float y, float r, NVGcolor c) {
+    nvgBeginPath(v); nvgCircle(v, x, y, r); nvgFillColor(v, c); nvgFill(v);
 }
-void play_icon(NVGcontext *v, float x, float y, bool paused, float size = 15,
-               NVGcolor color = white) {
+void line(NVGcontext *v, float x, float y, float x2, float y2, NVGcolor c, float w = 1) {
+    nvgBeginPath(v); nvgMoveTo(v, x, y); nvgLineTo(v, x2, y2);
+    nvgStrokeColor(v, c); nvgStrokeWidth(v, w); nvgStroke(v);
+}
+void play_icon(NVGcontext *v, float x, float y, bool paused, float sz = 15, NVGcolor c = kWhite) {
     if (!paused) {
-        rect(v, x - size / 2, y - size / 2, 4, size, color, 1);
-        rect(v, x + size / 2 - 4, y - size / 2, 4, size, color, 1);
+        const float bw = std::max(3.5f, sz * .26f);
+        rect(v, x - sz * .36f, y - sz * .5f, bw, sz, c, 1.5f);
+        rect(v, x + sz * .36f - bw, y - sz * .5f, bw, sz, c, 1.5f);
     } else {
         nvgBeginPath(v);
-        nvgMoveTo(v, x - size / 3, y - size / 2);
-        nvgLineTo(v, x + size / 2, y);
-        nvgLineTo(v, x - size / 3, y + size / 2);
-        nvgClosePath(v);
-        nvgFillColor(v, color);
-        nvgFill(v);
+        nvgMoveTo(v, x - sz * .32f, y - sz * .5f);
+        nvgLineTo(v, x + sz * .52f, y);
+        nvgLineTo(v, x - sz * .32f, y + sz * .5f);
+        nvgClosePath(v); nvgFillColor(v, c); nvgFill(v);
     }
-}
-bool grid(const Snapshot &s) {
-    return !s.items.empty() && s.items.front().kind != MediaKind::Song;
 }
 void skip_icon(NVGcontext *v, float x, float y, bool next) {
-    nvgSave(v);
-    nvgTranslate(v, x, y);
-    if (!next)
-        nvgScale(v, -1, 1);
-    play_icon(v, -2, 0, true, 16);
-    rect(v, 8, -8, 2, 16, white, 1);
+    nvgSave(v); nvgTranslate(v, x, y); if (!next) nvgScale(v, -1, 1);
+    play_icon(v, -2.5f, 0, true, 14, kWhite);
+    rect(v, 7, -7, 2.2f, 14, kWhite, 1.1f);
     nvgRestore(v);
 }
-void nav_icon(NVGcontext *v, int page, float x, float y, NVGcolor color) {
-    nvgSave(v);
-    nvgTranslate(v, x, y);
-    nvgStrokeColor(v, color);
-    nvgStrokeWidth(v, 1.6f);
-    nvgBeginPath(v);
+void nav_icon(NVGcontext *v, int page, float x, float y, NVGcolor c) {
+    nvgSave(v); nvgTranslate(v, x, y); nvgStrokeColor(v, c); nvgStrokeWidth(v, 1.55f); nvgBeginPath(v);
     switch (page) {
-    case 0:
-        nvgCircle(v, 0, 0, 8);
-        nvgStroke(v);
-        line(v, -3, 3, 3, -3, color, 2);
-        break;
-    case 1:
-        for (int i = 0; i < 3; ++i)
-            rect(v, -8 + i * 6, 6 - (i + 1) * 5, 3, (i + 1) * 5, color, 1);
-        break;
-    case 2:
-        nvgCircle(v, -2, -2, 6);
-        nvgStroke(v);
-        line(v, 3, 3, 9, 9, color, 2);
-        break;
-    case 3:
-        nvgRoundedRect(v, -8, -8, 11, 16, 2);
-        nvgStroke(v);
-        line(v, 7, -7, 10, 7, color, 2);
-        break;
-    case 4:
-        nvgCircle(v, 0, 0, 9);
-        nvgStroke(v);
-        circle(v, 0, 0, 3, color);
-        break;
-    case 5:
-        for (int i = 0; i < 3; ++i)
-            line(v, -8, -6 + i * 6, 6, -6 + i * 6, color, 1.6f);
-        break;
-    case 6:
-        nvgCircle(v, 0, -4, 4);
-        nvgStroke(v);
-        nvgBeginPath(v);
-        nvgArc(v, 0, 9, 7, 3.14159f, 6.28318f, NVG_CW);
-        nvgStroke(v);
-        break;
-    default:
-        nvgCircle(v, 0, 0, 8);
-        nvgStroke(v);
-        nvgBeginPath(v);
-        nvgCircle(v, 0, 0, 3);
-        nvgStroke(v);
+    case 0: nvgCircle(v, 0, 0, 7.5f); nvgStroke(v); line(v, -2.5f, 2.5f, 2.8f, -2.8f, c, 1.8f); break;
+    case 1: for (int i = 0; i < 3; ++i) rect(v, -7.5f + i * 6.f, 6.f - (i + 1) * 4.5f, 3.f, (i + 1) * 4.5f, c, 1.2f); break;
+    case 2: nvgCircle(v, -1.8f, -1.8f, 5.8f); nvgStroke(v); line(v, 2.8f, 2.8f, 8.2f, 8.2f, c, 1.8f); break;
+    case 3: nvgRoundedRect(v, -7.5f, -7.5f, 10.5f, 15.f, 2.5f); nvgStroke(v); line(v, 6.5f, -6.5f, 9.2f, 6.5f, c, 1.8f); break;
+    case 4: nvgCircle(v, 0, 0, 8.f); nvgStroke(v); circle(v, 0, 0, 2.6f, c); break;
+    case 5: for (int i = 0; i < 3; ++i) line(v, -7.5f, -5.5f + i * 5.5f, 6.5f, -5.5f + i * 5.5f, c, 1.55f); break;
+    case 6: nvgCircle(v, 0, -3.8f, 3.6f); nvgStroke(v); nvgBeginPath(v); nvgArc(v, 0, 8.5f, 6.5f, 3.14159f, 6.28318f, NVG_CW); nvgStroke(v); break;
+    default: nvgCircle(v, 0, 0, 7.2f); nvgStroke(v); nvgBeginPath(v); nvgCircle(v, 0, 0, 2.6f); nvgStroke(v); break;
     }
     nvgRestore(v);
 }
+
 class MusicDropdown : public brls::Dropdown {
     bool reduced_;
-
   public:
     MusicDropdown(const std::string &title, const std::vector<std::string> &values, int selected,
                   std::function<void(int)> dismiss, bool reduced)
         : Dropdown(title, values, [](int) {}, selected, std::move(dismiss)), reduced_(reduced) {
-        // Keep Borealis' recycler, modal input trap and dismissal ordering.
         auto *content = dynamic_cast<brls::Box *>(getView("brls/dropdown/content"));
         auto *header = dynamic_cast<brls::Box *>(getView("brls/dropdown/header"));
         auto *recycler = dynamic_cast<brls::RecyclerFrame *>(getView("brls/dropdown/recycler"));
         content->getParent()->setJustifyContent(brls::JustifyContent::CENTER);
         content->getParent()->setAlignItems(brls::AlignItems::CENTER);
-        content->setWidth(720);
-        content->setHeight(std::min(572.f, 180.f + values.size() * 60.f));
-        content->setCornerRadius(17);
-        header->setHeight(68);
-        header->setMargins(0, 0, 0, 0);
-        header->setPadding(16, 28, 16, 28);
-        header->setLineColor(raised);
-        recycler->setPadding(12, 28, 12, 28);
-        for (auto *child : getChildren())
-            if (dynamic_cast<brls::BottomBar *>(child))
-                child->setVisibility(brls::Visibility::GONE);
+        content->setWidth(680); content->setHeight(std::min(568.f, 180.f + values.size() * 60.f)); content->setCornerRadius(18);
+        content->setBackgroundColor(kPanel);
+        header->setHeight(68); header->setMargins(0, 0, 0, 0); header->setPadding(16, 28, 16, 28); header->setLineColor(kHairline);
+        recycler->setPadding(10, 24, 10, 24);
+        for (auto *child : getChildren()) if (dynamic_cast<brls::BottomBar *>(child)) child->setVisibility(brls::Visibility::GONE);
         auto *hint = new brls::Label();
-        hint->setText("B 返回    A 选择");
-        hint->setFontSize(14);
-        hint->setTextColor(muted);
-        hint->setHeight(44);
-        hint->setMarginLeft(28);
+        hint->setText("B 返回    A 确认"); hint->setFontSize(13); hint->setTextColor(kSubtle);
+        hint->setHeight(42); hint->setMarginLeft(28);
         content->addView(hint);
     }
-    void show(std::function<void()> cb, bool animate, float) override {
-        Dropdown::show(std::move(cb), animate && !reduced_, 220);
-    }
-    void hide(std::function<void()> cb, bool animate, float) override {
-        Dropdown::hide(std::move(cb), animate && !reduced_, 160);
-    }
+    void show(std::function<void()> cb, bool anim, float) override { Dropdown::show(std::move(cb), anim && !reduced_, 200); }
+    void hide(std::function<void()> cb, bool anim, float) override { Dropdown::hide(std::move(cb), anim && !reduced_, 150); }
 };
 class MusicDialog : public brls::Dialog {
     bool reduced_;
-
   public:
-    MusicDialog(const std::string &message, bool reduced) : Dialog(message), reduced_(reduced) {}
-    void show(std::function<void()> cb, bool animate, float) override {
-        Dialog::show(std::move(cb), animate && !reduced_, 220);
-    }
-    void hide(std::function<void()> cb, bool animate, float) override {
-        Dialog::hide(std::move(cb), animate && !reduced_, 160);
-    }
+    MusicDialog(const std::string &msg, bool reduced) : Dialog(msg), reduced_(reduced) {}
+    void show(std::function<void()> cb, bool anim, float) override { Dialog::show(std::move(cb), anim && !reduced_, 200); }
+    void hide(std::function<void()> cb, bool anim, float) override { Dialog::hide(std::move(cb), anim && !reduced_, 150); }
 };
 } // namespace
-MusicView::MusicView(Model &m, Player &p) : model_(m), player_(p) {
-    setFocusable(true);
-    // Focus is painted at the selected card/row, never around the entire canvas.
-    setHideHighlight(true);
-    setHideClickAnimation(true);
+
+MusicView::MusicView(Model &m, Player &p, ota::Updater *updater) : model_(m), player_(p), ota_(updater) {
+    setFocusable(true); setHideHighlight(true); setHideClickAnimation(true);
     try {
-        const auto prefs = Json::parse(storage::read_file(model_.directory() + "/ui.json"));
-        reduced_motion_ = prefs.value("reduced_motion", false);
-        photo_background_ = prefs.value("photo_background", true);
-        safe_scale_ = std::clamp(prefs.value("safe_scale", 1.f), .9f, 1.f);
-    } catch (...) {
-        // Optional visual preferences never prevent starting the player.
+        if (const auto raw = storage::read_file(model_.directory() + "/ui.json"); !raw.empty()) {
+            const auto prefs = Json::parse(raw);
+            reduced_motion_ = prefs.value("reduced_motion", false);
+            safe_scale_ = std::clamp(prefs.value("safe_scale", 1.f), .9f, 1.f);
+        }
+    } catch (...) {}
+    if (ota_) {
+        try {
+            if (const auto raw = storage::read_file(model_.directory() + "/ota_config.json"); !raw.empty()) {
+                const auto ota_prefs = Json::parse(raw);
+                auto_ota_ = ota_prefs.value("auto_ota", true);
+                const auto url = ota_prefs.value("manifest_url", std::string(ota::kDefaultManifestUrl));
+                if (!url.empty()) ota_url_ = url;
+            }
+        } catch (...) {}
+        ota_->set_manifest_url(ota_url_);
+        ota_->set_proxy(model_.snapshot().proxy);
+        ota_status_ = ota_->status();
+        ota_auto_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     }
     auto &theme = brls::Theme::getDarkTheme();
-    theme.addColor("brls/background", bg);
-    theme.addColor("brls/text", white);
-    theme.addColor("brls/highlight/color1", white);
-    theme.addColor("brls/highlight/color2", white);
-    theme.addColor("brls/accent", selected_text);
-    theme.addColor("brls/list/listItem_value_color", selected_text);
-    theme.addColor("brls/button/primary_enabled_background", red);
-    theme.addColor("brls/button/primary_enabled_text", bg);
-    theme.addColor("brls/button/highlight_enabled_text", selected_text);
+    theme.addColor("brls/background", kBg); theme.addColor("brls/text", kWhite);
+    theme.addColor("brls/highlight/color1", kWhite); theme.addColor("brls/highlight/color2", kWhite);
+    theme.addColor("brls/accent", kSelText); theme.addColor("brls/list/listItem_value_color", kSelText);
+    theme.addColor("brls/button/primary_enabled_background", kRed);
+    theme.addColor("brls/button/primary_enabled_text", kWhite);
+    theme.addColor("brls/button/highlight_enabled_text", kSelText);
     last_frame_ = last_poll_ = last_qr_ = std::chrono::steady_clock::now();
-    last_poll_ -= std::chrono::seconds(1);
-    last_airplay_poll_ = last_poll_;
-    auto bind = [this](brls::ControllerButton b, std::function<void()> f, bool repeat = false) {
-        registerAction(
-            "", b,
-            [f](brls::View *) {
-                f();
-                return true;
-            },
-            true, repeat);
+    last_poll_ -= std::chrono::seconds(1); last_airplay_poll_ = last_poll_;
+    auto bind = [this](brls::ControllerButton b, std::function<void()> f, bool rep = false) {
+        registerAction("", b, [f](brls::View *) { f(); return true; }, true, rep);
+    };
+    auto bindKey = [this](brls::BrlsKeyboardScancode k, std::function<void()> f) {
+        registerAction(brls::BrlsKeyCombination(k), [f](brls::View *) { f(); return true; });
     };
     bind(brls::BUTTON_A, [this] { activate(); });
     bind(brls::BUTTON_B, [this] { back(); });
@@ -292,713 +214,527 @@ MusicView::MusicView(Model &m, Player &p) : model_(m), player_(p) {
     bind(brls::BUTTON_NAV_RIGHT, [this] { navigate(2); }, true);
     bind(brls::BUTTON_LB, [this] { player_.command(NcmCommand_Previous); });
     bind(brls::BUTTON_RB, [this] { player_.command(NcmCommand_Next); });
-    bind(
-        brls::BUTTON_LT,
-        [this] {
-            player_.command(NcmCommand_Volume,
-                            playback_.volume_permille > 50 ? playback_.volume_permille - 50 : 0);
-        },
-        true);
-    bind(
-        brls::BUTTON_RT,
-        [this] {
-            player_.command(NcmCommand_Volume, std::min(1000u, playback_.volume_permille + 50));
-        },
-        true);
+    bind(brls::BUTTON_LT, [this] { player_.command(NcmCommand_Volume, playback_.volume_permille > 50 ? playback_.volume_permille - 50 : 0); }, true);
+    bind(brls::BUTTON_RT, [this] { player_.command(NcmCommand_Volume, std::min(1000u, playback_.volume_permille + 50)); }, true);
     bind(brls::BUTTON_START, [this] { switch_page(Page::Player); });
     bind(brls::BUTTON_BACK, [this] { confirm_exit(); });
-    registerAction(brls::BrlsKeyCombination(brls::BRLS_KBD_KEY_SPACE), [this](brls::View *) {
-        play_pause();
-        return true;
+    bindKey(brls::BRLS_KBD_KEY_SPACE, [this] { play_pause(); });
+    bindKey(brls::BRLS_KBD_KEY_X, [this] { action_x(); });
+    bindKey(brls::BRLS_KBD_KEY_P, [this] { switch_page(Page::Player); });
+    bindKey(brls::BRLS_KBD_KEY_F, [this] { input_search(); });
+    bindKey(brls::BRLS_KBD_KEY_TAB, [this] {
+        if (player_open_) back();
+        else region_ = region_ == ui::Region::Sidebar ? ui::Region::Content : ui::Region::Sidebar;
     });
-    registerAction(brls::BrlsKeyCombination(brls::BRLS_KBD_KEY_X), [this](brls::View *) {
-        action_x();
-        return true;
-    });
-    registerAction(brls::BrlsKeyCombination(brls::BRLS_KBD_KEY_P), [this](brls::View *) {
-        switch_page(Page::Player);
-        return true;
-    });
-    registerAction(brls::BrlsKeyCombination(brls::BRLS_KBD_KEY_TAB), [this](brls::View *) {
-        if (player_open_)
-            back();
-        else
-            region_ = region_ == ui::Region::Sidebar ? ui::Region::Content : ui::Region::Sidebar;
-        return true;
-    });
-    registerAction(brls::BrlsKeyCombination(brls::BRLS_KBD_KEY_F), [this](brls::View *) {
-        input_search();
-        return true;
-    });
-    addGestureRecognizer(
-        new brls::TapGestureRecognizer([this](brls::TapGestureStatus status, brls::Sound *) {
-            if (status.state == brls::GestureState::END) {
-                auto r = getFrame();
-                const auto viewport = ui::Viewport::fit(r.getWidth(), r.getHeight(), safe_scale_);
-                tap(viewport.logical_x(status.position.x - r.getMinX()),
-                    viewport.logical_y(status.position.y - r.getMinY()));
-            }
-        }));
-    addGestureRecognizer(new brls::ScrollGestureRecognizer(
-        [this](brls::PanGestureStatus status, brls::Sound *) {
-            if (status.state == brls::GestureState::START)
-                pan_distance_ = 0;
-            const auto frame = getFrame();
-            const auto viewport =
-                ui::Viewport::fit(frame.getWidth(), frame.getHeight(), safe_scale_);
-            const float x = viewport.logical_x(status.startPosition.x - frame.getMinX());
-            const float y = viewport.logical_y(status.startPosition.y - frame.getMinY());
-            if (player_open_ ||
-                (!status.deltaOnly && (x < ui::MainLeft || y < content_top(display_) || y > 567)))
-                return;
-            pan_distance_ += (status.deltaOnly ? -status.delta.y : status.delta.y) / viewport.scale;
-            const float threshold = grid(display_) ? 110.f : 45.f;
-            while (std::abs(pan_distance_) >= threshold) {
-                const int direction = pan_distance_ > 0 ? 1 : -1;
-                scroll_rows(direction);
-                pan_distance_ -= direction * threshold;
-            }
-        },
-        brls::PanAxis::VERTICAL));
+    addGestureRecognizer(new brls::TapGestureRecognizer([this](brls::TapGestureStatus st, brls::Sound *) {
+        if (st.state != brls::GestureState::END) return;
+        const auto r = getFrame(); const auto vp = ui::Viewport::fit(r.getWidth(), r.getHeight(), safe_scale_);
+        tap(vp.logical_x(st.position.x - r.getMinX()), vp.logical_y(st.position.y - r.getMinY()));
+    }));
+    addGestureRecognizer(new brls::ScrollGestureRecognizer([this](brls::PanGestureStatus st, brls::Sound *) {
+        if (st.state == brls::GestureState::START) pan_distance_ = 0;
+        const auto f = getFrame(); const auto vp = ui::Viewport::fit(f.getWidth(), f.getHeight(), safe_scale_);
+        const float x = vp.logical_x(st.startPosition.x - f.getMinX()), y = vp.logical_y(st.startPosition.y - f.getMinY());
+        if (player_open_ || (!st.deltaOnly && (x < ui::MainLeft || y < content_top(display_) || y > 567))) return;
+        pan_distance_ += (st.deltaOnly ? -st.delta.y : st.delta.y) / vp.scale;
+        const float th = grid(display_) ? 110.f : 45.f;
+        while (std::abs(pan_distance_) >= th) {
+            const int dir = pan_distance_ > 0 ? 1 : -1;
+            scroll_rows(dir); pan_distance_ -= dir * th;
+        }
+    }, brls::PanAxis::VERTICAL));
 }
 MusicView::~MusicView() {
+    stop_ota();
     auto vg = brls::Application::getNVGContext();
-    if (vg && app_icon_ > 0)
-        nvgDeleteImage(vg, app_icon_);
-    if (vg)
-        for (auto &[path, texture] : textures_)
-            if (texture.id > 0)
-                nvgDeleteImage(vg, texture.id);
+    if (!vg) return;
+    if (app_icon_ > 0) nvgDeleteImage(vg, app_icon_);
+    for (auto &[path, tex] : textures_) if (tex.id > 0) nvgDeleteImage(vg, tex.id);
 }
-void MusicView::text(NVGcontext *v, float x, float y, float size, NVGcolor color,
-                     const std::string &s, float w) {
-    nvgSave(v);
-    nvgIntersectScissor(v, x, y - size, w, size * 1.7f);
-    nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
-    nvgFontSize(v, size);
-    nvgTextAlign(v, NVG_ALIGN_LEFT | NVG_ALIGN_BASELINE);
-    nvgFillColor(v, color);
-    std::string display = s;
-    if (nvgTextBounds(v, 0, 0, display.c_str(), nullptr, nullptr) > w) {
-        std::vector<size_t> boundaries{0};
-        for (size_t i = 0; i < s.size(); ++i)
-            if ((static_cast<unsigned char>(s[i]) & 0xc0) != 0x80 && i)
-                boundaries.push_back(i);
-        boundaries.push_back(s.size());
-        size_t lo = 0, hi = boundaries.size() - 1;
-        while (lo < hi) {
-            size_t mid = (lo + hi + 1) / 2;
-            auto trial = s.substr(0, boundaries[mid]) + "…";
-            if (nvgTextBounds(v, 0, 0, trial.c_str(), nullptr, nullptr) <= w)
-                lo = mid;
-            else
-                hi = mid - 1;
-        }
-        display = s.substr(0, boundaries[lo]) + "…";
+void MusicView::stop_ota() {
+    ota_cancel_.store(true);
+    if (ota_thread_.joinable()) ota_thread_.join();
+    ota_running_.store(false);
+}
+void MusicView::save_ota_preferences() {
+    try {
+        storage::write_file(model_.directory() + "/ota_config.json",
+            Json{{"auto_ota", auto_ota_}, {"manifest_url", ota_url_}}.dump(2) + "\n");
+    } catch (...) {
+        model_.report("OTA 设置保存失败，本次仍然生效");
     }
-    nvgText(v, x, y, display.c_str(), nullptr);
+}
+void MusicView::start_ota_check(bool manual) {
+    if (!ota_ || ota_running_.exchange(true)) {
+        if (manual && ota_running_.load()) model_.report("正在后台检查更新…");
+        return;
+    }
+    if (ota_thread_.joinable()) ota_thread_.join();
+    ota_cancel_.store(false);
+    ota_->set_manifest_url(ota_url_);
+    ota_->set_proxy(model_.snapshot().proxy);
+    ota_thread_ = std::thread([this, manual] {
+        try {
+            int last_reported_pct = -10;
+            ota::Phase last_phase = ota::Phase::Idle;
+            auto res = ota_->check_and_apply(
+                manual,
+                [&](const ota::Status &st) {
+                    {
+                        std::lock_guard<std::mutex> lk(ota_mutex_);
+                        ota_status_ = st;
+                    }
+                    const bool phase_changed = st.phase != last_phase;
+                    const bool pct_step = st.phase == ota::Phase::Downloading && st.percent >= last_reported_pct + 10;
+                    if (phase_changed || pct_step) {
+                        last_phase = st.phase;
+                        if (st.phase == ota::Phase::Downloading) last_reported_pct = st.percent;
+                        if (manual || st.phase == ota::Phase::Downloading || st.phase == ota::Phase::Verifying ||
+                            st.phase == ota::Phase::Installing || st.phase == ota::Phase::ReadyToRelaunch ||
+                            st.phase == ota::Phase::InstalledNeedsReboot || st.phase == ota::Phase::RolledBack) {
+                            if (!st.message.empty()) model_.report(st.message);
+                        }
+                    }
+                },
+                &ota_cancel_);
+            {
+                std::lock_guard<std::mutex> lk(ota_mutex_);
+                ota_status_ = res;
+            }
+            if (res.phase == ota::Phase::ReadyToRelaunch) {
+                {
+                    std::lock_guard<std::mutex> lk(ota_mutex_);
+                    ota_relaunch_at_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+                }
+                ota_relaunch_pending_.store(true);
+            } else if (manual && !res.message.empty()) {
+                model_.report(res.message);
+            }
+        } catch (const std::exception &e) {
+            ota::Status err_st;
+            err_st.phase = ota::Phase::Error;
+            err_st.error = e.what();
+            err_st.message = std::string("OTA 更新异常：") + e.what();
+            {
+                std::lock_guard<std::mutex> lk(ota_mutex_);
+                ota_status_ = err_st;
+            }
+            if (manual) model_.report(err_st.message);
+        } catch (...) {
+            if (manual) model_.report("OTA 更新发生未知异常");
+        }
+        ota_running_.store(false);
+    });
+}
+void MusicView::poll_ota_relaunch() {
+    if (!ota_relaunch_pending_.load()) return;
+    std::chrono::steady_clock::time_point due;
+    {
+        std::lock_guard<std::mutex> lk(ota_mutex_);
+        due = ota_relaunch_at_;
+    }
+    if (std::chrono::steady_clock::now() < due) return;
+    if (!ota_relaunch_pending_.exchange(false)) return;
+    if (ota::arm_switch_relaunch()) {
+        brls::Application::quit();
+    } else {
+        model_.report("更新已就绪，请重新启动应用以生效");
+    }
+}
+void MusicView::ota_tools() {
+    if (!ota_) {
+        model_.report("当前环境未启用 OTA 更新模块");
+        return;
+    }
+    ota::Status st;
+    {
+        std::lock_guard<std::mutex> lk(ota_mutex_);
+        st = ota_status_;
+    }
+    st.has_rollback_backup = ota_->has_rollback_backup();
+    std::string desc = "CloudTune NX 软件更新\n当前版本：v" CLOUDTUNE_VERSION " (b" +
+                       std::to_string(st.current_build > 0 ? st.current_build : 1) + ")\n自动更新：" +
+                       (auto_ota_ ? "已开启（启动时自动静默更新）" : "已关闭") +
+                       "\n更新源：" + ota_url_;
+    if (!st.message.empty()) desc += "\n状态：" + st.message;
+    auto *d = new MusicDialog(desc, reduced_motion_);
+    d->addButton("立即检查并更新", [this] { start_ota_check(true); });
+    d->addButton(auto_ota_ ? "关闭自动更新" : "开启自动更新", [this] {
+        auto_ota_ = !auto_ota_;
+        save_ota_preferences();
+        model_.report(auto_ota_ ? "已开启自动 OTA 更新" : "已关闭自动 OTA 更新");
+    });
+    d->addButton("更改更新源", [this] {
+        brls::Application::getImeManager()->openForText(
+            [this](std::string url) {
+                ota_url_ = url.empty() ? std::string(ota::kDefaultManifestUrl) : url;
+                if (ota_) ota_->set_manifest_url(ota_url_);
+                save_ota_preferences();
+                model_.report("OTA 更新地址已更新");
+            },
+            "OTA 清单地址 (HTTPS)", "留空恢复默认地址", 256, ota_url_);
+    });
+    if (st.has_rollback_backup) {
+        d->addButton("回滚上一版本", [this] {
+            if (!ota_ || ota_running_.load()) return;
+            const auto res = ota_->rollback_last_update();
+            {
+                std::lock_guard<std::mutex> lk(ota_mutex_);
+                ota_status_ = res;
+                if (res.relaunch_needed)
+                    ota_relaunch_at_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+            }
+            if (!res.message.empty()) model_.report(res.message);
+            if (res.relaunch_needed) ota_relaunch_pending_.store(true);
+        });
+    }
+    d->addButton("返回", [] {});
+    d->open();
+}
+void MusicView::text(NVGcontext *v, float x, float y, float sz, NVGcolor c, const std::string &s, float w) {
+    nvgSave(v); nvgIntersectScissor(v, x, y - sz, w, sz * 1.7f);
+    nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
+    nvgFontSize(v, sz); nvgTextAlign(v, NVG_ALIGN_LEFT | NVG_ALIGN_BASELINE); nvgFillColor(v, c);
+    if (nvgTextBounds(v, 0, 0, s.c_str(), nullptr, nullptr) <= w) {
+        nvgText(v, x, y, s.c_str(), nullptr);
+    } else {
+        std::vector<size_t> b{0}; b.reserve(s.size() + 1);
+        for (size_t i = 1; i < s.size(); ++i)
+            if ((static_cast<unsigned char>(s[i]) & 0xc0) != 0x80) b.push_back(i);
+        b.push_back(s.size());
+        size_t lo = 0, hi = b.size() - 1;
+        std::string trial; trial.reserve(s.size() + 4);
+        while (lo < hi) {
+            const size_t mid = (lo + hi + 1) / 2;
+            trial.assign(s, 0, b[mid]); trial += "…";
+            if (nvgTextBounds(v, 0, 0, trial.c_str(), nullptr, nullptr) <= w) lo = mid; else hi = mid - 1;
+        }
+        trial.assign(s, 0, b[lo]); trial += "…";
+        nvgText(v, x, y, trial.c_str(), nullptr);
+    }
     nvgRestore(v);
 }
-void MusicView::button(NVGcontext *v, float x, float y, float w, const std::string &title,
-                       bool selected) {
-    rect(v, x, y, w, 44, selected ? selected_bg : raised, 10);
-    text(v, x + 16, y + 29, 16, selected ? selected_text : white, title, w - 32);
+void MusicView::button(NVGcontext *v, float x, float y, float w, const std::string &title, bool selected) {
+    const float h = 44.f, r = 11.f;
+    if (selected) {
+        glass_panel(v, x, y, w, h, r, kRed, nvgRGBA(255, 255, 255, 48));
+        text(v, x + 16, y + 28, 15, kWhite, title, w - 32);
+    } else {
+        glass_panel(v, x, y, w, h, r, kRaised, kHairline);
+        text(v, x + 16, y + 28, 15, kWhite, title, w - 32);
+    }
 }
 void MusicView::options(const std::string &title, const std::vector<std::string> &values,
                         std::function<void(int)> f, int selected) {
     brls::Application::pushActivity(new brls::Activity(new MusicDropdown(
-        title, values, selected,
-        [f](int i) {
-            // Open child dialogs only after the dropdown has been dismissed.
-            // Otherwise its popActivity() would immediately pop the child.
-            if (i >= 0)
-                f(i);
-        },
-        reduced_motion_)));
+        title, values, selected, [f](int i) { if (i >= 0) f(i); }, reduced_motion_)));
 }
 void MusicView::switch_page(Page p) {
     const auto s = model_.snapshot();
     if (p == Page::Player) {
-        player_open_ = !player_open_;
-        page_time_ = 0;
-        if (player_open_ && s.page == Page::Account)
-            model_.cancel_qr();
+        player_open_ = !player_open_; page_time_ = 0;
+        if (player_open_ && s.page == Page::Account) model_.cancel_qr();
         return;
     }
     const bool leaving_account = s.page == Page::Account && p != Page::Account;
-    if (leaving_account)
-        model_.cancel_qr();
-    if (s.busy && !leaving_account)
-        return;
-    play_first_.reset();
-    remember(s);
-    player_open_ = false;
-    nav_ =
-        static_cast<int>(std::find(std::begin(NavOrder), std::end(NavOrder), static_cast<int>(p)) -
-                         std::begin(NavOrder));
+    if (leaving_account) model_.cancel_qr();
+    if (s.busy && !leaving_account) return;
+    play_first_.reset(); remember(s); player_open_ = false;
+    nav_ = int(std::find(std::begin(kNavOrder), std::end(kNavOrder), int(p)) - std::begin(kNavOrder));
     region_ = ui::Region::Content;
-    if (s.page == p && !s.collection)
-        return;
-    reset_content();
-    model_.browse(p);
-    reconcile(model_.snapshot());
-    page_time_ = 0;
+    if (s.page == p && !s.collection) return;
+    reset_content(); model_.browse(p); reconcile(model_.snapshot()); page_time_ = 0;
 }
 void MusicView::back() {
     play_first_.reset();
-    if (player_open_) {
-        player_open_ = false;
-        page_time_ = 0;
-        return;
-    }
+    if (player_open_) { player_open_ = false; page_time_ = 0; return; }
     auto s = model_.snapshot();
-    if (s.page == Page::Account &&
-        (!s.qr_key.empty() || !s.qr_url.empty() || !s.qr_message.empty())) {
-        model_.cancel_qr();
-    } else if (s.collection) {
-        remember(s);
-        model_.back();
-        reconcile(model_.snapshot());
-        page_time_ = 0;
-    } else {
-        region_ = region_ == ui::Region::Sidebar ? ui::Region::Content : ui::Region::Sidebar;
-    }
+    if (s.page == Page::Account && (!s.qr_key.empty() || !s.qr_url.empty() || !s.qr_message.empty())) model_.cancel_qr();
+    else if (s.collection) { remember(s); model_.back(); reconcile(model_.snapshot()); page_time_ = 0; }
+    else region_ = region_ == ui::Region::Sidebar ? ui::Region::Content : ui::Region::Sidebar;
 }
 void MusicView::confirm_exit() {
     options("退出 CloudTune NX",
-            {"继续听歌",
-             player_.background() ? "退出应用（后台服务保持运行）" : "退出应用（停止前台播放）"},
-            [](int i) {
-                if (i == 1)
-                    brls::Application::quit();
-            });
+            {"继续听歌", player_.background() ? "退出应用（后台服务保持运行）" : "退出应用（停止前台播放）"},
+            [](int i) { if (i == 1) brls::Application::quit(); });
 }
 void MusicView::save_preferences() {
     try {
         storage::write_file(model_.directory() + "/ui.json",
-                            Json{{"reduced_motion", reduced_motion_},
-                                 {"safe_scale", safe_scale_},
-                                 {"photo_background", photo_background_}}
-                                .dump(2));
+            Json{{"reduced_motion", reduced_motion_}, {"safe_scale", safe_scale_}}.dump(2));
         model_.report("界面偏好已保存");
-    } catch (...) {
-        model_.report("界面偏好保存失败，本次仍然生效");
-    }
+    } catch (...) { model_.report("界面偏好保存失败，本次仍然生效"); }
 }
 void MusicView::display_options() {
-    std::vector<std::string> values{
-        reduced_motion_ ? "减少动态效果：已开启" : "减少动态效果：已关闭", "画面范围：100%",
-        "画面范围：95%", "画面范围：90%", "关于 CloudTune NX"};
-    if (memories_.available()) {
-        values.push_back(photo_background_ ? "照片氛围背景：已开启" : "照片氛围背景：已关闭");
-        values.push_back("查看我们的时光");
-    }
-    options("界面与动态效果", values, [this](int i) {
-        if (i == 6) {
-            open_memories();
-            return;
-        }
-        if (i == 5) {
-            photo_background_ = !photo_background_;
-            save_preferences();
-            return;
-        }
+    std::vector<std::string> vals{reduced_motion_ ? "减少动态效果：已开启" : "减少动态效果：已关闭",
+                                  "画面范围：100%", "画面范围：95%", "画面范围：90%", "关于 CloudTune NX",
+                                  auto_ota_ ? "软件更新 · 自动 OTA 已开启" : "软件更新 · 自动 OTA 已关闭"};
+    options("显示与更新", vals, [this](int i) {
+        if (i == 5) { ota_tools(); return; }
         if (i == 4) {
-            auto *dialog =
-                new MusicDialog("CloudTune NX " CLOUDTUNE_VERSION
-                                "\nBorealis / libnx · GPL-3.0-or-later\nMP3 / AAC / FLAC 自动识别"
-                                "\n游戏内播放需要后台服务与 Tesla / Ultrahand 覆盖层。",
-                                reduced_motion_);
-            dialog->addButton("返回", [] {});
-            dialog->open();
-            return;
+            auto *d = new MusicDialog("CloudTune NX " CLOUDTUNE_VERSION "\nBorealis / libnx · GPL-3.0-or-later\nMP3 / AAC / FLAC 无损播放"
+                                      "\n后台服务与 Tesla 覆盖层支持游戏内无缝聆听。", reduced_motion_);
+            d->addButton("返回", [] {}); d->open(); return;
         }
-        if (i == 0)
-            reduced_motion_ = !reduced_motion_;
-        else
-            safe_scale_ = 1.f - (i - 1) * .05f;
+        if (i == 0) reduced_motion_ = !reduced_motion_; else safe_scale_ = 1.f - (i - 1) * .05f;
         save_preferences();
     });
 }
-void MusicView::open_memories() {
-    memories_.open(reduced_motion_, safe_scale_, [this] { play_pause(); });
-}
 int MusicView::item_count(const Snapshot &s) const {
-    if (s.page == Page::Settings)
-        return SettingsCount;
-    if (s.page == Page::Account)
-        return account_rows(s);
-    return std::max(1, static_cast<int>(s.items.size()) + (s.more ? 1 : 0));
+    return s.page == Page::Settings ? SettingsCount : s.page == Page::Account ? account_rows(s)
+         : std::max(1, int(s.items.size()) + (s.more ? 1 : 0));
 }
 int MusicView::visible_rows(const Snapshot &s) const {
-    if (s.page == Page::Settings)
-        return SettingsCount;
-    if (s.page == Page::Account)
-        return account_rows(s);
-    return grid(s) ? 1 : ui::list_rows(content_top(s));
+    return s.page == Page::Settings ? SettingsCount : s.page == Page::Account ? account_rows(s)
+         : grid(s) ? 1 : ui::list_rows(content_top(s));
 }
 float MusicView::content_top(const Snapshot &s) const {
-    if (s.collection)
-        return 270;
-    // Daily recommendations and FM replace cards with songs, but retain the
-    // discovery banner and section heading. Both content types must clear them.
-    if (s.page == Page::Discover)
-        return 292;
-    return grid(s) ? 224 : 210;
+    return s.collection ? 270.f : s.page == Page::Discover ? 292.f : grid(s) ? 224.f : 210.f;
 }
-void MusicView::reset_content() {
-    selection_ = scroll_ = header_ = 0;
-    anchor_.clear();
-    view_key_.clear();
-    region_ = ui::Region::Content;
-}
+void MusicView::reset_content() { selection_ = scroll_ = header_ = 0; anchor_.clear(); view_key_.clear(); region_ = ui::Region::Content; }
 void MusicView::remember(const Snapshot &s) {
-    if (s.busy)
-        return;
-    Bookmark b{selection_, scroll_, header_, region_, ""};
-    if (selection_ >= 0 && selection_ < static_cast<int>(s.items.size()))
-        b.item = media_key(s.items[selection_]);
-    // Restoring a content page always returns to content, not its old sidebar.
-    if (b.region == ui::Region::Sidebar)
-        b.region = ui::Region::Content;
-    if (bookmarks_.size() >= 64 && !bookmarks_.count(view_key(s)))
-        bookmarks_.erase(bookmarks_.begin());
-    bookmarks_[view_key(s)] = std::move(b);
+    if (s.busy) return;
+    Bookmark b{selection_, scroll_, header_, region_ == ui::Region::Sidebar ? ui::Region::Content : region_, ""};
+    if (selection_ >= 0 && selection_ < int(s.items.size())) b.item = media_key(s.items[selection_]);
+    const auto key = view_key(s);
+    if (bookmarks_.size() >= 64 && !bookmarks_.count(key)) bookmarks_.erase(bookmarks_.begin());
+    bookmarks_[key] = std::move(b);
 }
 void MusicView::reconcile(const Snapshot &s) {
-    // Commit the frame and its focus together, including synchronous Back.
-    // Input can arrive between the periodic model polls.
     display_ = s;
     if (account_id_ != s.user_id) {
-        account_id_ = s.user_id;
-        bookmarks_.clear();
-        view_key_.clear();
-        anchor_.clear();
-        selection_ = scroll_ = 0;
+        account_id_ = s.user_id; bookmarks_.clear(); view_key_.clear(); anchor_.clear(); selection_ = scroll_ = 0;
     }
-    if (s.busy)
-        return;
+    if (s.busy) return;
     const auto key = view_key(s);
     if (view_key_ != key) {
-        const auto saved = bookmarks_.find(key);
-        selection_ = scroll_ = header_ = 0;
-        anchor_.clear();
-        if (saved != bookmarks_.end()) {
-            selection_ = saved->second.selection;
-            scroll_ = saved->second.scroll;
-            header_ = saved->second.header;
-            anchor_ = saved->second.item;
-            if (region_ != ui::Region::Sidebar)
-                region_ = saved->second.region;
+        selection_ = scroll_ = header_ = 0; anchor_.clear();
+        if (const auto it = bookmarks_.find(key); it != bookmarks_.end()) {
+            selection_ = it->second.selection; scroll_ = it->second.scroll;
+            header_ = it->second.header; anchor_ = it->second.item;
+            if (region_ != ui::Region::Sidebar) region_ = it->second.region;
         } else if (s.page == Page::Queue) {
-            for (size_t i = 0; i < s.items.size(); ++i)
-                if (s.items[i].id == playback_.track_id)
-                    selection_ = static_cast<int>(i);
+            for (size_t i = 0; i < s.items.size(); ++i) if (s.items[i].id == playback_.track_id) selection_ = int(i);
         }
-        page_time_ = 0;
-        view_key_ = key;
+        page_time_ = 0; view_key_ = key;
     }
-    if (!anchor_.empty()) {
-        auto it = std::find_if(s.items.begin(), s.items.end(),
-                               [this](const Media &m) { return media_key(m) == anchor_; });
-        if (it != s.items.end())
-            selection_ = static_cast<int>(it - s.items.begin());
-    }
+    if (!anchor_.empty())
+        if (auto it = std::find_if(s.items.begin(), s.items.end(), [this](const Media &m) { return media_key(m) == anchor_; });
+            it != s.items.end())
+            selection_ = int(it - s.items.begin());
     selection_ = std::clamp(selection_, 0, item_count(s) - 1);
-    const auto result =
-        ui::move(selection_, scroll_, item_count(s), grid(s) ? 4 : 1, visible_rows(s), 0);
-    scroll_ = result.scroll;
-    header_ = std::clamp(header_, 0, std::max(0, static_cast<int>(headers(s).size()) - 1));
-    anchor_ = selection_ < static_cast<int>(s.items.size()) ? media_key(s.items[selection_]) : "";
+    scroll_ = ui::move(selection_, scroll_, item_count(s), grid(s) ? 4 : 1, visible_rows(s), 0).scroll;
+    header_ = std::clamp(header_, 0, std::max(0, int(headers(s).size()) - 1));
+    anchor_ = selection_ < int(s.items.size()) ? media_key(s.items[selection_]) : "";
 }
 void MusicView::navigate(int d) {
     auto s = display_;
     if (player_open_) {
         if (d == -2 || d == 2) {
-            if (!airplay_source(playback_) && playback_.duration_ms) {
-                const auto t =
-                    static_cast<int64_t>(playback_.position_ms) + (d > 0 ? 10000 : -10000);
-                player_.command(NcmCommand_Seek, std::clamp<int64_t>(t, 0, playback_.duration_ms));
-            }
-        } else
-            player_.command(
-                NcmCommand_Volume,
-                std::clamp(static_cast<int>(playback_.volume_permille) - d * 50, 0, 1000));
+            if (!airplay_source(playback_) && playback_.duration_ms)
+                player_.command(NcmCommand_Seek, uint32_t(std::clamp<int64_t>(int64_t(playback_.position_ms) + (d > 0 ? 10000 : -10000), 0, playback_.duration_ms)));
+        } else player_.command(NcmCommand_Volume, uint32_t(std::clamp(int(playback_.volume_permille) - d * 50, 0, 1000)));
         return;
     }
     if (region_ == ui::Region::Sidebar) {
-        if (d == -1 || d == 1)
-            nav_ = std::clamp(nav_ + d, 0, 7);
-        if (d == 2) {
-            // Previewing another sidebar item does not navigate until A is pressed.
-            region_ = ui::Region::Content;
-        }
+        if (d == -1 || d == 1) nav_ = std::clamp(nav_ + d, 0, 7);
+        else if (d == 2) region_ = ui::Region::Content;
         return;
     }
     if (region_ == ui::Region::Playback) {
-        if (d == -1)
-            region_ = ui::Region::Content;
-        if (d == -2)
-            transport_ = std::max(0, transport_ - 1);
-        if (d == 2)
-            transport_ = std::min(5, transport_ + 1);
+        if (d == -1) region_ = ui::Region::Content;
+        else if (d == -2) transport_ = std::max(0, transport_ - 1);
+        else if (d == 2) transport_ = std::min(5, transport_ + 1);
         return;
     }
-    const auto controls = headers(s);
+    const auto ctrls = headers(s);
     if (region_ == ui::Region::Header) {
-        if (d == 1)
-            region_ = ui::Region::Content;
-        else if (d == -2 && header_ == 0)
-            region_ = ui::Region::Sidebar;
-        else if (d == -2)
-            --header_;
-        else if (d == 2)
-            header_ = std::min(header_ + 1, std::max(0, static_cast<int>(controls.size()) - 1));
+        if (d == 1) region_ = ui::Region::Content;
+        else if (d == -2 && header_ == 0) region_ = ui::Region::Sidebar;
+        else if (d == -2) --header_;
+        else if (d == 2) header_ = std::min(header_ + 1, std::max(0, int(ctrls.size()) - 1));
         return;
     }
-    auto result = ui::move(selection_, scroll_, item_count(s), grid(s) ? 4 : 1, visible_rows(s), d);
-    selection_ = result.index;
-    scroll_ = result.scroll;
-    if (result.edge == ui::Edge::Left)
-        region_ = ui::Region::Sidebar;
-    if (result.edge == ui::Edge::Above && !controls.empty())
-        region_ = ui::Region::Header;
-    if (result.edge == ui::Edge::Below) {
-        region_ = ui::Region::Playback;
-        transport_ = 2;
-    }
-    anchor_ = selection_ < static_cast<int>(s.items.size()) ? media_key(s.items[selection_]) : "";
+    auto res = ui::move(selection_, scroll_, item_count(s), grid(s) ? 4 : 1, visible_rows(s), d);
+    selection_ = res.index; scroll_ = res.scroll;
+    if (res.edge == ui::Edge::Left) region_ = ui::Region::Sidebar;
+    if (res.edge == ui::Edge::Above && !ctrls.empty()) region_ = ui::Region::Header;
+    if (res.edge == ui::Edge::Below) { region_ = ui::Region::Playback; transport_ = 2; }
+    anchor_ = selection_ < int(s.items.size()) ? media_key(s.items[selection_]) : "";
 }
 void MusicView::scroll_rows(int rows) {
     const auto s = display_;
-    if (s.page == Page::Account || s.page == Page::Settings || player_open_)
-        return;
-    const int columns = grid(s) ? 4 : 1;
-    const int visible = visible_rows(s);
-    const int count = static_cast<int>(s.items.size()) + (s.more ? 1 : 0);
-    const int total_rows = (count + columns - 1) / columns;
-    scroll_ = std::clamp(scroll_ + rows, 0, std::max(0, total_rows - visible));
-    selection_ = std::clamp(
-        selection_, scroll_ * columns,
-        std::max(scroll_ * columns, std::min(count - 1, (scroll_ + visible) * columns - 1)));
+    if (s.page == Page::Account || s.page == Page::Settings || player_open_) return;
+    const int cols = grid(s) ? 4 : 1, vis = visible_rows(s), count = int(s.items.size()) + (s.more ? 1 : 0);
+    scroll_ = std::clamp(scroll_ + rows, 0, std::max(0, (count + cols - 1) / cols - vis));
+    selection_ = std::clamp(selection_, scroll_ * cols, std::max(scroll_ * cols, std::min(count - 1, (scroll_ + vis) * cols - 1)));
     region_ = ui::Region::Content;
-    anchor_ = selection_ < static_cast<int>(s.items.size()) ? media_key(s.items[selection_]) : "";
+    anchor_ = selection_ < int(s.items.size()) ? media_key(s.items[selection_]) : "";
 }
 void MusicView::input_search() {
-    if (model_.snapshot().busy)
-        return;
-    brls::Application::getImeManager()->openForText(
-        [this](std::string s) {
-            if (!s.empty()) {
-                remember(model_.snapshot());
-                reset_content();
-                player_open_ = false;
-                nav_ = 2;
-                model_.search(s);
-            }
-        },
-        "搜索网易云音乐", "歌曲、歌单、专辑、歌手", 80, model_.snapshot().search_query);
+    if (model_.snapshot().busy) return;
+    brls::Application::getImeManager()->openForText([this](std::string s) {
+        if (!s.empty()) { remember(model_.snapshot()); reset_content(); player_open_ = false; nav_ = 2; model_.search(s); }
+    }, "搜索网易云音乐", "歌曲、歌单、专辑、歌手", 80, model_.snapshot().search_query);
 }
 void MusicView::account_tools() {
     const auto s = model_.snapshot();
-    std::vector<std::string> names;
-    int selected = 0;
-    for (const auto &account : s.accounts) {
-        if (account.user_id == s.user_id)
-            selected = static_cast<int>(names.size());
-        names.push_back((account.user_id == s.user_id ? "当前 · " : "") + account.nickname +
-                        "  (ID " + std::to_string(account.user_id) + ")");
+    std::vector<std::string> names; int sel = 0;
+    for (const auto &a : s.accounts) {
+        if (a.user_id == s.user_id) sel = int(names.size());
+        names.push_back((a.user_id == s.user_id ? "当前 · " : "") + a.nickname + "  (ID " + std::to_string(a.user_id) + ")");
     }
     names.push_back("＋ 扫码添加账号");
-    options(
-        "账号管理 · 已保存 " + std::to_string(s.accounts.size()) + " 个账号", names,
-        [this, accounts = s.accounts](int i) {
-            if (i < static_cast<int>(accounts.size())) {
-                account_actions(accounts[i].user_id);
-                return;
-            }
-            switch_page(Page::Account);
-            model_.login_qr();
-        },
-        selected);
+    options("账号管理 · 已保存 " + std::to_string(s.accounts.size()) + " 个账号", names,
+            [this, accounts = s.accounts](int i) {
+                if (i < int(accounts.size())) account_actions(accounts[i].user_id);
+                else { switch_page(Page::Account); model_.login_qr(); }
+            }, sel);
 }
-void MusicView::account_actions(uint64_t user_id) {
+void MusicView::account_actions(uint64_t uid) {
     const auto s = model_.snapshot();
-    const auto account = std::find_if(s.accounts.begin(), s.accounts.end(),
-                                      [user_id](const auto &a) { return a.user_id == user_id; });
-    if (account == s.accounts.end())
-        return;
-    const auto nickname = account->nickname;
-    auto *dialog = new MusicDialog(
-        nickname + "\nID " + std::to_string(user_id) +
-            (s.user_id == user_id ? "\n当前正在使用此账号" : "\n切换后使用该账号的音乐收藏"),
-        reduced_motion_);
-    if (s.user_id != user_id)
-        dialog->addButton("切换账号", [this, user_id] {
-            model_.switch_account(user_id);
-            selection_ = scroll_ = 0;
-        });
-    dialog->addButton("移除此账号", [this, user_id, nickname] {
-        auto *confirm = new MusicDialog("从此设备移除「" + nickname +
-                                            "」的登录信息？\n再次使用时需要重新扫码登录。",
-                                        reduced_motion_);
-        confirm->addButton("取消", [] {});
-        confirm->addButton("确认移除", [this, user_id] {
-            model_.remove_account(user_id);
-            selection_ = scroll_ = 0;
-        });
-        confirm->open();
+    const auto it = std::find_if(s.accounts.begin(), s.accounts.end(), [uid](const auto &a) { return a.user_id == uid; });
+    if (it == s.accounts.end()) return;
+    const auto nick = it->nickname;
+    auto *d = new MusicDialog(nick + "\nID " + std::to_string(uid) +
+        (s.user_id == uid ? "\n当前正在使用此账号" : "\n切换后使用该账号的音乐资料库"), reduced_motion_);
+    if (s.user_id != uid)
+        d->addButton("切换账号", [this, uid] { model_.switch_account(uid); selection_ = scroll_ = 0; });
+    d->addButton("移除此账号", [this, uid, nick] {
+        auto *c = new MusicDialog("从此设备移除「" + nick + "」的登录信息？\n再次使用时需要重新扫码登录。", reduced_motion_);
+        c->addButton("取消", [] {});
+        c->addButton("确认移除", [this, uid] { model_.remove_account(uid); selection_ = scroll_ = 0; });
+        c->open();
     });
-    dialog->addButton("返回", [] {});
-    dialog->open();
+    d->addButton("返回", [] {}); d->open();
 }
 void MusicView::activate() {
     press_time_ = 0;
-    if (player_open_) {
-        play_pause();
-        return;
-    }
-    if (region_ == ui::Region::Sidebar) {
-        switch_page(static_cast<Page>(NavOrder[nav_]));
-        return;
-    }
-    if (region_ == ui::Region::Playback) {
-        activate_transport(transport_);
-        return;
-    }
+    if (player_open_) { play_pause(); return; }
+    if (region_ == ui::Region::Sidebar) { switch_page(static_cast<Page>(kNavOrder[nav_])); return; }
+    if (region_ == ui::Region::Playback) { activate_transport(transport_); return; }
     auto s = display_;
-    // Local photos remain available while music recommendations are loading.
-    if (region_ == ui::Region::Header && s.page == Page::Discover && !s.collection &&
-        memories_.available() && header_ == 1) {
-        open_memories();
-        return;
-    }
-    if (!model_.can_activate(s)) {
-        reconcile(model_.snapshot());
-        return;
-    }
-    if (region_ == ui::Region::Header) {
-        activate_header(s);
-        return;
-    }
+    if (!model_.can_activate(s)) { reconcile(model_.snapshot()); return; }
+    if (region_ == ui::Region::Header) { activate_header(s); return; }
     if (s.page == Page::Account) {
-        if (selection_ == 0)
-            model_.login_qr();
-        if (selection_ == 1)
-            account_tools();
-        if (selection_ == 2 && s.user_id)
-            model_.check_in();
+        if (selection_ == 0) model_.login_qr();
+        else if (selection_ == 1) account_tools();
+        else if (selection_ == 2 && s.user_id) model_.check_in();
         return;
     }
     if (s.page == Page::Settings) {
-        if (selection_ == AccountSetting)
-            account_tools();
-        if (selection_ == QualitySetting) {
-            const std::vector<std::string> levels{"standard", "higher",   "exhigh", "lossless",
-                                                  "hires",    "jyeffect", "sky",    "jymaster"};
-            const auto current = std::find(levels.begin(), levels.end(),
-                                           s.quality == "extreme" ? "exhigh" : s.quality);
-            options(
-                "播放音质 · 取决于账号与曲目权益",
-                {"标准 · 128 kbps", "较高 · 192 kbps", "极高 · 320 kbps", "无损 · FLAC",
-                 "Hi-Res · FLAC", "高清环绕", "沉浸环绕", "超清母带"},
-                [this, levels](int i) { model_.set_quality(levels[i]); },
-                current == levels.end() ? 0 : static_cast<int>(current - levels.begin()));
-        }
-        if (selection_ == ProxySetting)
-            brls::Application::getImeManager()->openForText(
-                [this](std::string proxy) { model_.set_proxy(proxy); }, "HTTP / SOCKS5 代理",
-                "留空使用直连", 200, s.proxy);
-        if (selection_ == AirplaySetting)
-            airplay_tools();
-        if (selection_ == StopSetting)
-            options("播放控制", {"取消", "停止播放并清空当前音频"}, [this](int i) {
-                if (i == 1)
-                    player_.command(NcmCommand_Stop);
-            });
-        if (selection_ == ExitSetting)
-            confirm_exit();
+        if (selection_ == AccountSetting) account_tools();
+        else if (selection_ == QualitySetting) {
+            std::vector<std::string> labels; int cur = 0;
+            const std::string q = s.quality == "extreme" ? "exhigh" : s.quality;
+            for (int i = 0; i < int(std::size(kQualities)); ++i) {
+                labels.push_back(kQualities[i].label);
+                if (q == kQualities[i].id) cur = i;
+            }
+            options("播放音质 · 取决于账号与曲目权益", labels, [this](int i) { model_.set_quality(kQualities[i].id); }, cur);
+        } else if (selection_ == ProxySetting)
+            brls::Application::getImeManager()->openForText([this](std::string px) { model_.set_proxy(px); },
+                                                            "HTTP / SOCKS5 代理", "留空使用直连", 200, s.proxy);
+        else if (selection_ == AirplaySetting) airplay_tools();
+        else if (selection_ == StopSetting)
+            options("播放控制", {"取消", "停止播放并清空当前音频"}, [this](int i) { if (i == 1) player_.command(NcmCommand_Stop); });
+        else if (selection_ == ExitSetting) confirm_exit();
         return;
     }
     if (s.items.empty()) {
-        if (s.page == Page::Search)
-            input_search();
-        else if (s.page == Page::Library && !s.user_id)
-            switch_page(Page::Account);
-        else
-            model_.refresh();
+        if (s.page == Page::Search) input_search();
+        else if (s.page == Page::Library && !s.user_id) switch_page(Page::Account);
+        else model_.refresh();
         return;
     }
-    if (selection_ == static_cast<int>(s.items.size()) && s.more) {
-        model_.load_more();
-        return;
-    }
-    if (selection_ < 0 || selection_ >= static_cast<int>(s.items.size()))
-        return;
+    if (selection_ == int(s.items.size()) && s.more) { model_.load_more(); return; }
+    if (selection_ < 0 || selection_ >= int(s.items.size())) return;
     if (s.items[selection_].kind == MediaKind::Song) {
-        if (s.page == Page::Queue)
-            model_.play_queue(s, selection_);
-        else
-            model_.play(s, selection_);
-    } else {
-        remember(s);
-        collection_cover_ = s.items[selection_].cover;
-        model_.open(s.items[selection_]);
-        // Keep the selected card while open() is loading. reconcile() will
-        // initialize the destination focus when that page actually arrives.
-    }
+        if (s.page == Page::Queue) model_.play_queue(s, selection_); else model_.play(s, selection_);
+    } else { remember(s); collection_cover_ = s.items[selection_].cover; model_.open(s.items[selection_]); }
 }
 void MusicView::airplay_tools() {
     airplay_ = player_.airplay_status();
-    std::string description = "AirPlay 1 · 独立工具\n";
-    description += "状态：" + std::string(airplay_state(airplay_));
+    std::string desc = "AirPlay 1 接收\n状态：" + std::string(airplay_state(airplay_));
     if (airplay_.version == NCM_AIRPLAY_VERSION) {
-        auto name = status_text(airplay_.name);
-        auto address = status_text(airplay_.address);
-        description += "\n设备：" + (name.empty() ? std::string("尚未就绪") : name);
-        description += "\n地址：" + (address.empty() ? std::string("尚未获取局域网 IP") : address);
-        if (!address.empty() && airplay_.port)
-            description += ":" + std::to_string(airplay_.port);
-        if (airplay_.state == NcmAirplay_Error && airplay_.message[0])
-            description += "\n" + status_text(airplay_.message);
-        description += player_.background() ? "\n退出应用后，后台接收保持运行"
-                                            : "\n退出应用后，本地接收会停止";
-    } else {
-        description += "\n音乐播放仍可使用；更新后台服务后再开启接收。";
-    }
-    auto *dialog = new MusicDialog(description, reduced_motion_);
+        const auto name = status_text(airplay_.name), addr = status_text(airplay_.address);
+        desc += "\n设备：" + (name.empty() ? std::string("尚未就绪") : name) +
+                "\n地址：" + (addr.empty() ? std::string("尚未获取局域网 IP") : addr + (airplay_.port ? ":" + std::to_string(airplay_.port) : ""));
+        if (airplay_.state == NcmAirplay_Error && airplay_.message[0]) desc += "\n" + status_text(airplay_.message);
+        desc += player_.background() ? "\n退出应用后，后台接收保持运行" : "\n退出应用后，本地接收会停止";
+    } else desc += "\n音乐播放仍可使用；更新后台服务后再开启接收。";
+    auto *d = new MusicDialog(desc, reduced_motion_);
     if (airplay_.version == NCM_AIRPLAY_VERSION) {
-        const bool enable = !airplay_.enabled;
-        dialog->addButton(enable ? "开启接收" : "关闭接收", [this, enable] {
-            if (!player_.set_airplay_enabled(enable))
-                model_.report(player_.error());
-            else
-                model_.report(enable ? "AirPlay 开启偏好已保存，请查看实际接收状态"
-                                     : "AirPlay 已关闭，下次启动保持关闭");
+        const bool en = !airplay_.enabled;
+        d->addButton(en ? "开启接收" : "关闭接收", [this, en] {
+            model_.report(!player_.set_airplay_enabled(en) ? player_.error()
+                          : en ? "AirPlay 开启偏好已保存，请查看实际接收状态" : "AirPlay 已关闭，下次启动保持关闭");
             airplay_ = player_.airplay_status();
         });
-        dialog->addButton("断开当前会话", [this] {
-            if (!player_.disconnect_airplay())
-                model_.report(player_.error());
-            else
-                model_.report("当前 AirPlay 会话已断开，接收开关保持原设置");
+        d->addButton("断开当前会话", [this] {
+            model_.report(!player_.disconnect_airplay() ? player_.error() : "当前 AirPlay 会话已断开");
             airplay_ = player_.airplay_status();
         });
     }
-    dialog->addButton("返回", [] {});
-    dialog->open();
+    d->addButton("返回", [] {}); d->open();
 }
 void MusicView::action_x() {
     auto s = model_.snapshot();
-    if (player_open_) {
-        s.page = Page::Player;
-        s.collection = false;
-    }
-    if ((s.page == Page::Player || s.page == Page::Queue) && airplay_source(playback_)) {
-        airplay_tools();
-        return;
-    }
-    if (s.busy && !player_open_)
-        return;
-    if (s.page == Page::Account) {
-        account_tools();
-        return;
-    }
-    if (s.page == Page::Settings) {
-        display_options();
-        return;
-    }
+    if (player_open_) { s.page = Page::Player; s.collection = false; }
+    if ((s.page == Page::Player || s.page == Page::Queue) && airplay_source(playback_)) { airplay_tools(); return; }
+    if (s.busy && !player_open_) return;
+    if (s.page == Page::Account) { account_tools(); return; }
+    if (s.page == Page::Settings) { display_options(); return; }
     if (s.collection) {
-        options("收藏与播放",
-                {"收藏 / 取消收藏此歌单或专辑", "喜欢 / 取消喜欢选中歌曲", "心动模式", "刷新"},
-                [this, s](int i) {
-                    if (i == 0)
-                        model_.subscribe_collection();
-                    if (i == 1 && selection_ < static_cast<int>(s.items.size()))
-                        model_.like(s.items[selection_].id);
-                    if (i == 2)
-                        model_.intelligence(playback_.track_id);
-                    if (i == 3)
-                        model_.refresh();
-                });
+        options("收藏与播放", {"收藏 / 取消收藏此歌单或专辑", "喜欢 / 取消喜欢选中歌曲", "心动模式", "刷新"}, [this, s](int i) {
+            if (i == 0) model_.subscribe_collection();
+            else if (i == 1 && selection_ < int(s.items.size())) model_.like(s.items[selection_].id);
+            else if (i == 2) model_.intelligence(playback_.track_id);
+            else if (i == 3) model_.refresh();
+        });
         return;
     }
     if (s.page == Page::Discover) {
-        options("发现更多",
-                {"热门歌单", "精品歌单", "每日推荐歌曲", "私人 FM", "新碟上架", "华语", "电子",
-                 "轻音乐", "ACG", "游戏"},
+        options("探索分类", {"热门歌单", "精品歌单", "每日推荐歌曲", "私人 FM", "新碟上架", "华语", "电子", "轻音乐", "ACG", "游戏"},
                 [this](int i) {
+                    static constexpr const char *kCats[] = {"华语", "电子", "轻音乐", "ACG", "游戏"};
                     reset_content();
-                    if (i == 0)
-                        model_.category("全部");
-                    if (i == 1)
-                        model_.category("全部", true);
-                    if (i == 2)
-                        model_.daily();
-                    if (i == 3)
-                        model_.fm();
-                    if (i == 4)
-                        model_.new_albums();
-                    if (i >= 5)
-                        model_.category(std::vector<std::string>{"华语", "电子", "轻音乐", "ACG",
-                                                                 "游戏"}[i - 5]);
+                    if (i == 0) model_.category("全部");
+                    else if (i == 1) model_.category("全部", true);
+                    else if (i == 2) model_.daily();
+                    else if (i == 3) model_.fm();
+                    else if (i == 4) model_.new_albums();
+                    else model_.category(kCats[i - 5]);
                 });
         return;
     }
     if (s.page == Page::Library) {
-        options("我的音乐", {"我的歌单", "我喜欢的音乐", "收藏专辑", "订阅电台", "音乐云盘"},
-                [this](int i) {
-                    reset_content();
-                    model_.library_section(i);
-                });
+        options("资料库", {"我的歌单", "我喜欢的音乐", "收藏专辑", "订阅电台", "音乐云盘"},
+                [this](int i) { reset_content(); model_.library_section(i); });
         return;
     }
     if (s.page == Page::Search) {
-        options("搜索与操作",
-                {"输入关键词", "单曲", "歌单", "专辑", "歌手", "歌词", "喜欢选中歌曲", "刷新"},
-                [this, s](int i) {
-                    if (i == 0)
-                        input_search();
-                    else if (i <= 5) {
-                        reset_content();
-                        model_.search(s.search_query,
-                                      std::vector<int>{1, 1000, 10, 100, 1006}[i - 1]);
-                    } else if (i == 6 && selection_ < static_cast<int>(s.items.size()) &&
-                               s.items[selection_].kind == MediaKind::Song)
-                        model_.like(s.items[selection_].id);
-                    else if (i == 7)
-                        model_.refresh();
-                });
+        options("搜索与筛选", {"输入关键词", "单曲", "歌单", "专辑", "歌手", "歌词", "喜欢选中歌曲", "刷新"}, [this, s](int i) {
+            static constexpr int kTypes[] = {1, 1000, 10, 100, 1006};
+            if (i == 0) input_search();
+            else if (i <= 5) { reset_content(); model_.search(s.search_query, kTypes[i - 1]); }
+            else if (i == 6 && selection_ < int(s.items.size()) && s.items[selection_].kind == MediaKind::Song) model_.like(s.items[selection_].id);
+            else if (i == 7) model_.refresh();
+        });
         return;
     }
     if (s.page == Page::Player || s.page == Page::Queue) {
-        options("播放选项",
-                {"喜欢 / 取消喜欢当前歌曲", "随机播放 开/关", "顺序播放", "列表循环", "单曲循环",
-                 "私人 FM 不喜欢", "停止播放", "查看播放队列"},
+        options("播放选项", {"喜欢 / 取消喜欢当前歌曲", "随机播放 开/关", "顺序播放", "列表循环", "单曲循环", "私人 FM 不喜欢", "停止播放", "查看播放队列"},
                 [this](int i) {
-                    // The source may change while this menu is open.
-                    if (airplay_source(playback_)) {
-                        model_.report("AirPlay 曲目由发送端控制；X 打开接收设置");
-                        return;
-                    }
-                    if (i == 0)
-                        model_.like(playback_.track_id);
-                    if (i == 1)
-                        player_.command(NcmCommand_Shuffle, !playback_.shuffle);
-                    if (i == 2)
-                        player_.command(NcmCommand_Repeat, NcmRepeat_Off);
-                    if (i == 3)
-                        player_.command(NcmCommand_Repeat, NcmRepeat_All);
-                    if (i == 4)
-                        player_.command(NcmCommand_Repeat, NcmRepeat_One);
-                    if (i == 5) {
-                        model_.fm_dislike(playback_.track_id);
-                        player_.command(NcmCommand_Next);
-                    }
-                    if (i == 6)
-                        player_.command(NcmCommand_Stop);
-                    if (i == 7)
-                        switch_page(Page::Queue);
+                    if (airplay_source(playback_)) { model_.report("AirPlay 曲目由发送端控制；X 打开接收设置"); return; }
+                    if (i == 0) model_.like(playback_.track_id);
+                    else if (i == 1) player_.command(NcmCommand_Shuffle, !playback_.shuffle);
+                    else if (i == 2) player_.command(NcmCommand_Repeat, NcmRepeat_Off);
+                    else if (i == 3) player_.command(NcmCommand_Repeat, NcmRepeat_All);
+                    else if (i == 4) player_.command(NcmCommand_Repeat, NcmRepeat_One);
+                    else if (i == 5) { model_.fm_dislike(playback_.track_id); player_.command(NcmCommand_Next); }
+                    else if (i == 6) player_.command(NcmCommand_Stop);
+                    else if (i == 7) switch_page(Page::Queue);
                 });
         return;
     }
@@ -1006,108 +742,56 @@ void MusicView::action_x() {
 }
 std::vector<std::pair<ui::Rect, std::string>> MusicView::headers(const Snapshot &s) const {
     if (s.collection)
-        return {{{420, 178, 156, 44}, "播放全部"},
-                {{588, 178, 156, 44}, s.subscribed ? "已收藏" : "收藏"},
-                {{756, 178, 140, 44}, "更多选项"}};
-    if (s.page == Page::Discover && memories_.available())
-        return {{{248, 112, 416, 112}, "开启每日推荐"},
-                {{680, 112, 560, 112}, "我们的时光"},
-                {{946, 236, 90, 44}, "私人 FM"},
-                {{1040, 236, 90, 44}, "新碟上架"},
-                {{1134, 236, 106, 44}, "发现更多"}};
-    if (s.page == Page::Discover)
-        return {{{248, 112, 992, 112}, "开启每日推荐"},
-                {{946, 236, 90, 44}, "私人 FM"},
-                {{1040, 236, 90, 44}, "新碟上架"},
-                {{1134, 236, 106, 44}, "发现更多"}};
+        return {{{420, 178, 156, 44}, "播放全部"}, {{588, 178, 156, 44}, s.subscribed ? "已收藏" : "收藏"}, {{756, 178, 140, 44}, "更多选项"}};
+    if (s.page == Page::Discover) {
+        return {{{248, 112, 992, 112}, "立即播放"},
+                {{878, 240, 108, 36}, "私人 FM"},
+                {{998, 240, 114, 36}, "新碟上架"},
+                {{1124, 240, 116, 36}, "探索分类"}};
+    }
     if (s.page == Page::Library)
-        return {{{248, 112, 166, 44}, "我的歌单"},
-                {{428, 112, 192, 44}, "我喜欢的音乐"},
-                {{634, 112, 166, 44}, "收藏专辑"},
-                {{814, 112, 166, 44}, "订阅电台"},
-                {{994, 112, 166, 44}, "音乐云盘"}};
+        return {{{248, 112, 166, 44}, "我的歌单"}, {{428, 112, 192, 44}, "我喜欢的音乐"}, {{634, 112, 166, 44}, "收藏专辑"},
+                {{814, 112, 166, 44}, "订阅电台"}, {{994, 112, 166, 44}, "音乐云盘"}};
     if (s.page == Page::Search)
-        return {{{248, 112, 650, 48},
-                 s.search_query.empty() ? "搜索歌曲、歌单、歌手…" : s.search_query},
-                {{914, 112, 154, 44}, "分类与操作"},
-                {{1084, 112, 156, 44}, "重新加载"}};
+        return {{{248, 112, 650, 48}, s.search_query.empty() ? "搜索歌曲、专辑、艺人…" : s.search_query},
+                {{914, 112, 154, 44}, "筛选分类"}, {{1084, 112, 156, 44}, "刷新"}};
     if (s.page == Page::Charts || s.page == Page::Queue)
-        return {{{1084, 112, 156, 44}, s.page == Page::Queue ? "播放选项" : "重新加载"}};
+        return {{{1084, 112, 156, 44}, s.page == Page::Queue ? "播放选项" : "刷新"}};
+    if (s.page == Page::Settings && ota_)
+        return {{{1036, 44, 204, 44}, ota_running_.load() ? "正在检查更新…" : "软件更新 · OTA"}};
     return {};
 }
 void MusicView::activate_header(const Snapshot &s) {
-    if (s.page == Page::Discover && !s.collection && memories_.available() && header_ == 1) {
-        open_memories();
-        return;
-    }
-    if (s.busy)
-        return;
+    if (s.busy) return;
     if (s.collection) {
-        if (header_ == 0 && !s.items.empty())
-            model_.play(s, 0);
-        if (header_ == 1)
-            model_.subscribe_collection();
-        if (header_ == 2)
-            action_x();
+        if (header_ == 0 && !s.items.empty()) model_.play(s, 0);
+        else if (header_ == 1) model_.subscribe_collection();
+        else if (header_ == 2) action_x();
     } else if (s.page == Page::Discover) {
-        const int action = header_ - (memories_.available() && header_ > 1 ? 1 : 0);
-        if (action == 3) {
-            action_x();
-            return;
-        }
+        const int act = header_;
+        if (act == 3) { action_x(); return; }
         reset_content();
-        if (action == 0)
-            model_.daily();
-        else if (action == 1)
-            model_.fm();
-        else
-            model_.new_albums();
+        if (act == 0) model_.daily(); else if (act == 1) model_.fm(); else model_.new_albums();
         reconcile(model_.snapshot());
     } else if (s.page == Page::Library) {
-        const int section = header_;
-        reset_content();
-        model_.library_section(section);
-        reconcile(model_.snapshot());
+        const int sec = header_; reset_content(); model_.library_section(sec); reconcile(model_.snapshot());
     } else if (s.page == Page::Search) {
-        if (header_ == 0)
-            input_search();
-        else if (header_ == 1)
-            action_x();
-        else
-            model_.refresh();
-    } else if (s.page == Page::Queue)
-        action_x();
-    else
-        model_.refresh();
+        if (header_ == 0) input_search(); else if (header_ == 1) action_x(); else model_.refresh();
+    } else if (s.page == Page::Queue) action_x();
+    else if (s.page == Page::Settings) ota_tools();
+    else model_.refresh();
 }
 void MusicView::play_pause() {
-    // Read the current source on input, rather than using the last 200 ms poll.
     playback_ = player_.status();
-    if (playback_.track_id || airplay_source(playback_)) {
-        play_first_.reset();
-        player_.command(NcmCommand_PlayPause);
-        return;
-    }
-    if (play_first_)
-        return;
+    if (playback_.track_id || airplay_source(playback_)) { play_first_.reset(); player_.command(NcmCommand_PlayPause); return; }
+    if (play_first_) return;
     const auto s = display_;
-    if (!model_.can_activate(s)) {
-        reconcile(model_.snapshot());
-        return;
-    }
-    if (s.items.empty()) {
-        model_.report("当前列表暂无可播放的歌曲");
-        return;
-    }
+    if (!model_.can_activate(s)) { reconcile(model_.snapshot()); return; }
+    if (s.items.empty()) { model_.report("当前列表暂无可播放的歌曲"); return; }
     if (s.items.front().kind == MediaKind::Song) {
-        if (s.page == Page::Queue)
-            model_.play_queue(s, 0);
-        else
-            model_.play(s, 0);
+        if (s.page == Page::Queue) model_.play_queue(s, 0); else model_.play(s, 0);
         return;
     }
-    // On a card page, open its first recommendation and wait for that exact
-    // collection before starting. Never play stale items from the loading page.
     remember(s);
     const auto &first = s.items.front();
     play_first_ = PlayFirstRequest{s.page, s.user_id, first.id, first.kind};
@@ -1115,864 +799,687 @@ void MusicView::play_pause() {
     model_.open(first);
 }
 void MusicView::finish_play_first(const Snapshot &s) {
-    if (!play_first_)
-        return;
-    if (playback_.track_id || airplay_source(playback_) || s.user_id != play_first_->user_id) {
-        play_first_.reset();
-        return;
-    }
-    if (s.busy)
-        return;
-    const auto request = *play_first_;
-    play_first_.reset();
-    if (!s.error.empty() || !s.collection || s.page != request.page ||
-        s.collection_id != request.collection_id || s.collection_kind != request.kind)
-        return;
-    if (!s.items.empty() && s.items.front().kind == MediaKind::Song)
-        model_.play(s, 0);
-    else
-        model_.report("当前歌单暂无可播放的歌曲");
+    if (!play_first_) return;
+    if (playback_.track_id || airplay_source(playback_) || s.user_id != play_first_->user_id) { play_first_.reset(); return; }
+    if (s.busy) return;
+    const auto req = *play_first_; play_first_.reset();
+    if (!s.error.empty() || !s.collection || s.page != req.page || s.collection_id != req.collection_id || s.collection_kind != req.kind) return;
+    if (!s.items.empty() && s.items.front().kind == MediaKind::Song) model_.play(s, 0);
+    else model_.report("当前歌单暂无可播放的歌曲");
 }
-void MusicView::activate_transport(int index) {
+void MusicView::activate_transport(int i) {
     press_time_ = 0;
-    if (index == 0 && !player_open_) {
-        switch_page(Page::Player);
-        return;
-    }
-    if (index == 1)
-        player_.command(NcmCommand_Previous);
-    if (index == 2)
-        play_pause();
-    if (index == 3)
-        player_.command(NcmCommand_Next);
-    if (index == 4) {
-        if (player_open_) {
-            if (!airplay_source(playback_) && playback_.track_id)
-                model_.like(playback_.track_id);
-        } else
-            switch_page(Page::Queue);
-    }
-    if (index == 5 && player_open_)
-        switch_page(Page::Queue);
-    else if ((index == 5 && !player_open_) || (index == 0 && player_open_)) {
-        options(
-            "音量", {"静音", "25%", "50%", "75%", "100%"},
-            [this](int i) { player_.command(NcmCommand_Volume, i * 250); },
-            std::clamp(static_cast<int>((playback_.volume_permille + 125) / 250), 0, 4));
-    }
+    if (i == 0 && !player_open_) { switch_page(Page::Player); return; }
+    if (i == 1) player_.command(NcmCommand_Previous);
+    else if (i == 2) play_pause();
+    else if (i == 3) player_.command(NcmCommand_Next);
+    else if (i == 4) { if (!player_open_) switch_page(Page::Queue); else if (!airplay_source(playback_) && playback_.track_id) model_.like(playback_.track_id); }
+    else if (i == 5 && player_open_) switch_page(Page::Queue);
+    else if ((i == 5 && !player_open_) || (i == 0 && player_open_))
+        options("音量", {"静音", "25%", "50%", "75%", "100%"}, [this](int k) { player_.command(NcmCommand_Volume, k * 250); },
+                std::clamp(int((playback_.volume_permille + 125) / 250), 0, 4));
 }
 void MusicView::tap(float x, float y) {
-    if (x < 0 || x >= ui::Width || y < 0 || y >= ui::Height)
-        return;
-    // Visible and interactive bounds share ui_layout.hpp, including safe-area scaling.
-    if ((player_open_ && y >= 566 && y < 641) ||
-        (!player_open_ && y >= ui::MiniTop && y < ui::HintsTop)) {
+    if (x < 0 || x >= ui::Width || y < 0 || y >= ui::Height) return;
+    if ((player_open_ && y >= 566 && y < 641) || (!player_open_ && y >= ui::MiniTop && y < ui::HintsTop)) {
         for (int i = 0; i < 6; ++i)
             if (ui::transport(i, player_open_).contains(x, y)) {
-                transport_ = i;
-                if (!player_open_)
-                    region_ = ui::Region::Playback;
-                activate_transport(i);
-                return;
+                transport_ = i; if (!player_open_) region_ = ui::Region::Playback; activate_transport(i); return;
             }
-        const ui::Rect progress =
-            player_open_ ? ui::Rect{540, 580, 550, 44} : ui::Rect{620, 612, 344, 44};
-        if (progress.contains(x, y) && !airplay_source(playback_) && playback_.duration_ms)
-            player_.command(
-                NcmCommand_Seek,
-                static_cast<uint32_t>(playback_.duration_ms *
-                                      std::clamp((x - progress.x) / progress.w, 0.f, 1.f)));
+        const ui::Rect prog = player_open_ ? ui::Rect{540, 580, 550, 44} : ui::Rect{620, 612, 344, 44};
+        if (prog.contains(x, y) && !airplay_source(playback_) && playback_.duration_ms)
+            player_.command(NcmCommand_Seek, uint32_t(playback_.duration_ms * std::clamp((x - prog.x) / prog.w, 0.f, 1.f)));
         return;
     }
     if (player_open_) {
-        if (ui::Rect{48, 28, 140, 44}.contains(x, y))
-            back();
-        else if (ui::Rect{641, 484, 310, 44}.contains(x, y))
-            action_x();
-        else if (ui::Rect{82, 129, 414, 414}.contains(x, y))
-            activate();
+        if (ui::Rect{48, 28, 140, 44}.contains(x, y)) back();
+        else if (ui::Rect{641, 484, 310, 44}.contains(x, y)) action_x();
+        else if (ui::Rect{82, 129, 414, 414}.contains(x, y)) activate();
         return;
     }
     for (int i = 0; i < 8; ++i)
-        if (nav_rect(i).contains(x, y)) {
-            nav_ = i;
-            switch_page(static_cast<Page>(NavOrder[i]));
-            return;
-        }
+        if (nav_rect(i).contains(x, y)) { nav_ = i; switch_page(static_cast<Page>(kNavOrder[i])); return; }
     auto s = display_;
-    const auto controls = headers(s);
-    for (size_t i = 0; i < controls.size(); ++i)
-        if (controls[i].first.contains(x, y)) {
-            region_ = ui::Region::Header;
-            header_ = static_cast<int>(i);
-            activate();
-            return;
-        }
+    const auto ctrls = headers(s);
+    for (size_t i = 0; i < ctrls.size(); ++i)
+        if (ctrls[i].first.contains(x, y)) { region_ = ui::Region::Header; header_ = int(i); activate(); return; }
     if (s.page == Page::Account || s.page == Page::Settings) {
         for (int i = 0; i < item_count(s); ++i)
             if ((s.page == Page::Account ? ui::account(i) : ui::setting(i)).contains(x, y)) {
-                selection_ = i;
-                region_ = ui::Region::Content;
-                activate();
-                return;
+                selection_ = i; region_ = ui::Region::Content; activate(); return;
             }
     } else if (s.items.empty()) {
-        if (ui::Rect{632, 440, 224, 44}.contains(x, y)) {
-            region_ = ui::Region::Content;
-            activate();
-        }
+        if (ui::Rect{632, 440, 224, 44}.contains(x, y)) { region_ = ui::Region::Content; activate(); }
     } else {
-        const int columns = grid(s) ? 4 : 1;
-        for (int k = 0; k < columns * visible_rows(s); ++k) {
-            const auto bounds = grid(s) ? ui::card(k, content_top(s)) : ui::row(k, content_top(s));
-            const int index = scroll_ * columns + k;
-            if (index < item_count(s) && bounds.contains(x, y)) {
-                selection_ = index;
-                anchor_ = index < static_cast<int>(s.items.size()) ? media_key(s.items[index]) : "";
-                region_ = ui::Region::Content;
-                activate();
-                return;
+        const int cols = grid(s) ? 4 : 1;
+        for (int k = 0; k < cols * visible_rows(s); ++k) {
+            const auto b = grid(s) ? ui::card(k, content_top(s)) : ui::row(k, content_top(s));
+            const int idx = scroll_ * cols + k;
+            if (idx < item_count(s) && b.contains(x, y)) {
+                selection_ = idx; anchor_ = idx < int(s.items.size()) ? media_key(s.items[idx]) : "";
+                region_ = ui::Region::Content; activate(); return;
             }
         }
     }
 }
 void MusicView::begin_artwork_frame(NVGcontext *v) {
     ++artwork_frame_;
-    // NanoVG submits image commands at EndFrame. Deleting a texture from
-    // cover() can invalidate an earlier row in the SAME frame (black covers).
-    // Trim only before drawing and retain the most recently displayed images.
-    // New images may exceed 48 for one frame, bounded by the visible controls.
     while (textures_.size() > 48) {
-        const auto oldest =
-            std::min_element(textures_.begin(), textures_.end(), [](const auto &a, const auto &b) {
-                return a.second.last_frame < b.second.last_frame;
-            });
-        if (oldest->second.id > 0)
-            nvgDeleteImage(v, oldest->second.id);
+        const auto oldest = std::min_element(textures_.begin(), textures_.end(),
+                                             [](const auto &a, const auto &b) { return a.second.last_frame < b.second.last_frame; });
+        if (oldest->second.id > 0) nvgDeleteImage(v, oldest->second.id);
         textures_.erase(oldest);
     }
 }
 int MusicView::cover_texture(NVGcontext *v, const Snapshot &s, const std::string &url) {
-    const auto entry = s.images.find(url);
-    if (entry == s.images.end())
-        return 0;
-    auto &texture = textures_[entry->second];
-    texture.last_frame = artwork_frame_;
+    const auto it = s.images.find(url);
+    if (it == s.images.end()) return 0;
+    auto &tex = textures_[it->second]; tex.last_frame = artwork_frame_;
     const auto now = std::chrono::steady_clock::now();
-    if (texture.id <= 0 && now >= texture.retry_after) {
-        texture.id = nvgCreateImage(v, entry->second.c_str(), 0);
-        // A transient file/decode/GPU failure must not become a permanent
-        // placeholder. Retry at most once per second while it remains visible.
-        texture.retry_after = now + std::chrono::seconds(1);
+    if (tex.id <= 0 && now >= tex.retry_after) {
+        tex.id = nvgCreateImage(v, it->second.c_str(), 0);
+        tex.retry_after = now + std::chrono::seconds(1);
     }
-    return texture.id;
+    return tex.id;
 }
-void MusicView::cover(NVGcontext *v, const Snapshot &s, const std::string &url, float x, float y,
-                      float size, float radius) {
-    const int texture = cover_texture(v, s, url);
-    if (texture > 0) {
-        nvgBeginPath(v);
-        nvgRoundedRect(v, x, y, size, size, radius);
-        nvgFillPaint(v, nvgImagePattern(v, x, y, size, size, 0, texture, 1));
-        nvgFill(v);
+void MusicView::cover(NVGcontext *v, const Snapshot &s, const std::string &url, float x, float y, float sz, float r) {
+    if (const int tex = cover_texture(v, s, url); tex > 0) {
+        fill_paint(v, x, y, sz, sz, r, nvgImagePattern(v, x, y, sz, sz, 0, tex, 1));
     } else {
-        rect(v, x, y, size, size, nvgRGB(49, 40, 46), radius);
-        circle(v, x + size * .5f, y + size * .5f, size * .3f, nvgRGB(77, 45, 54));
-        circle(v, x + size * .5f, y + size * .5f, size * .13f, red);
-        circle(v, x + size * .5f, y + size * .5f, size * .025f, panel);
+        fill_paint(v, x, y, sz, sz, r, nvgLinearGradient(v, x, y, x + sz, y + sz, nvgRGB(36, 36, 44), nvgRGB(20, 20, 25)));
+        nvgBeginPath(v); nvgCircle(v, x + sz * .5f, y + sz * .5f, sz * .30f);
+        nvgStrokeColor(v, nvgRGBA(255, 255, 255, 22)); nvgStrokeWidth(v, 1.f); nvgStroke(v);
+        circle(v, x + sz * .5f, y + sz * .5f, sz * .13f, kRed);
+        circle(v, x + sz * .5f, y + sz * .5f, sz * .035f, kBg);
     }
+    stroke_rect(v, x, y, sz, sz, r, nvgRGBA(255, 255, 255, 24), 1.f);
 }
-void MusicView::vinyl(NVGcontext *v, const Snapshot &s, float x, float y, float radius) {
-    nvgBeginPath(v);
-    nvgCircle(v, x, y + 12, radius + 12);
-    nvgFillPaint(v, nvgRadialGradient(v, x, y + 12, radius * .7f, radius + 20,
-                                      nvgRGBA(0, 0, 0, 160), nvgRGBA(0, 0, 0, 0)));
+void MusicView::vinyl(NVGcontext *v, const Snapshot &s, float x, float y, float r) {
+    // Deep acoustic platter shadow
+    nvgBeginPath(v); nvgCircle(v, x, y + 16, r + 24);
+    nvgFillPaint(v, nvgRadialGradient(v, x, y + 16, r * .62f, r + 28, nvgRGBA(0, 0, 0, 200), nvgRGBA(0, 0, 0, 0)));
     nvgFill(v);
-    circle(v, x, y, radius, nvgRGB(7, 8, 10));
-    for (float r = radius * .42f; r < radius - 6; r += 3.8f) {
-        nvgBeginPath(v);
-        nvgCircle(v, x, y, r);
-        nvgStrokeWidth(v, .7f);
-        nvgStrokeColor(v, nvgRGBA(132, 133, 144, 32));
+    // Machined anodized titanium platter ring
+    circle(v, x, y, r + 3.5f, nvgRGB(38, 38, 46));
+    nvgBeginPath(v); nvgCircle(v, x, y, r + 3.f);
+    nvgStrokePaint(v, nvgLinearGradient(v, x - r, y - r, x + r, y + r, nvgRGBA(255, 255, 255, 58), nvgRGBA(255, 255, 255, 10)));
+    nvgStrokeWidth(v, 1.2f); nvgStroke(v);
+    // Matte obsidian vinyl disc
+    circle(v, x, y, r, nvgRGB(8, 8, 10));
+    nvgStrokeWidth(v, .65f);
+    for (float gr = r * .43f; gr < r - 5; gr += 3.5f) {
+        nvgBeginPath(v); nvgCircle(v, x, y, gr);
+        nvgStrokeColor(v, nvgRGBA(255, 255, 255, int(gr) % 14 == 0 ? 22 : 11));
         nvgStroke(v);
     }
-    nvgSave(v);
-    nvgTranslate(v, x, y);
-    nvgRotate(v, angle_);
-    // Visible specular sectors and label rotate with the record.
+    // Rotating anisotropic specular sheen & center album label
+    nvgSave(v); nvgTranslate(v, x, y); nvgRotate(v, angle_);
     for (int i = 0; i < 2; ++i) {
-        nvgBeginPath(v);
-        nvgMoveTo(v, 0, 0);
-        nvgArc(v, 0, 0, radius - 3, i * 3.14159f + .1f, i * 3.14159f + .75f, NVG_CW);
+        nvgBeginPath(v); nvgMoveTo(v, 0, 0);
+        nvgArc(v, 0, 0, r - 2, i * 3.14159f + .08f, i * 3.14159f + .72f, NVG_CW);
         nvgClosePath(v);
-        nvgFillPaint(v, nvgLinearGradient(v, -radius, 0, radius, 0, nvgRGBA(230, 228, 244, 1),
-                                          nvgRGBA(230, 228, 244, 25)));
+        nvgFillPaint(v, nvgLinearGradient(v, -r, 0, r, 0, nvgRGBA(255, 255, 255, 2), nvgRGBA(255, 255, 255, 24)));
         nvgFill(v);
     }
-    std::string artwork;
-    if (!airplay_source(playback_))
-        for (const auto &m : s.queue)
-            if (m.id == playback_.track_id) {
-                artwork = m.cover;
-                break;
-            }
-    const float fade = reduced_motion_ ? 1 : ease(cover_time_, .22f);
-    if (fade < 1)
-        cover(v, s, previous_artwork_, -radius * .37f, -radius * .37f, radius * .74f,
-              radius * .37f);
-    nvgSave(v);
-    nvgGlobalAlpha(v, fade);
-    cover(v, s, artwork, -radius * .37f, -radius * .37f, radius * .74f, radius * .37f);
+    const auto art = track_artwork(s, playback_);
+    const float fade = reduced_motion_ ? 1.f : ease(cover_time_, .22f);
+    const float lbl = r * .39f;
+    circle(v, 0, 0, lbl + 2.f, nvgRGB(14, 14, 18));
+    if (fade < 1) cover(v, s, previous_artwork_, -lbl, -lbl, lbl * 2, lbl);
+    nvgSave(v); nvgGlobalAlpha(v, fade); cover(v, s, art, -lbl, -lbl, lbl * 2, lbl); nvgRestore(v);
+    // Machined aluminum spindle hub
+    circle(v, 0, 0, 10.5f, nvgRGB(218, 218, 224));
+    circle(v, 0, 0, 4.2f, kBg);
     nvgRestore(v);
-    circle(v, 0, 0, 9, nvgRGB(195, 193, 192));
-    circle(v, 0, 0, 4, bg);
-    nvgRestore(v);
-    // Tonearm lifts away when paused. It is not part of the record transform.
-    const float pivot_x = x + radius * .91f, pivot_y = y - radius * .94f;
-    nvgSave(v);
-    nvgTranslate(v, pivot_x, pivot_y);
-    nvgRotate(v, tonearm_);
-    line(v, 0, 0, -30, 75, nvgRGB(112, 114, 120), 8);
-    line(v, -30, 75, -46, 154, nvgRGB(174, 175, 181), 5);
-    rect(v, -56, 145, 18, 35, nvgRGB(205, 204, 207), 4);
-    circle(v, 0, 0, 15, raised);
-    circle(v, 0, 0, 7, muted);
+    // Articulated brushed-titanium tonearm
+    nvgSave(v); nvgTranslate(v, x + r * .92f, y - r * .92f); nvgRotate(v, tonearm_);
+    // Shadow under arm
+    line(v, 2, 4, -28, 79, nvgRGBA(0, 0, 0, 90), 8);
+    line(v, -28, 79, -44, 158, nvgRGBA(0, 0, 0, 90), 5);
+    // Counterweight behind pivot
+    rect(v, -6, -34, 14, 22, nvgRGB(74, 74, 84), 4);
+    stroke_rect(v, -6, -34, 14, 22, 4, nvgRGBA(255, 255, 255, 36), .8f);
+    // Main wand
+    line(v, 0, 0, -28, 75, nvgRGB(152, 152, 162), 6.5f);
+    line(v, -28, 75, -45, 152, nvgRGB(206, 206, 214), 4.5f);
+    // Headshell & crimson stylus indicator
+    rect(v, -55, 144, 18, 34, nvgRGB(228, 228, 234), 4);
+    rect(v, -52, 170, 12, 4, kRed, 2);
+    // Gimbal bearing housing
+    circle(v, 0, 0, 18, nvgRGB(40, 40, 48));
+    nvgBeginPath(v); nvgCircle(v, 0, 0, 18); nvgStrokeColor(v, nvgRGBA(255, 255, 255, 45)); nvgStrokeWidth(v, 1.f); nvgStroke(v);
+    circle(v, 0, 0, 9, nvgRGB(190, 190, 198));
+    circle(v, 0, 0, 3.5f, kBg);
     nvgRestore(v);
 }
-void MusicView::focus_ring(NVGcontext *v, ui::Rect r, float radius) {
+void MusicView::focus_ring(NVGcontext *v, ui::Rect r, float rad) {
     focus_target_ = r;
-    nvgBeginPath(v);
-    nvgRoundedRect(v, r.x - 4, r.y - 4, r.w + 8, r.h + 8, radius + 4);
-    auto color = white;
-    color.a = reduced_motion_ ? 1 : .6f + .4f * ease(focus_time_, .14f);
-    nvgStrokeColor(v, color);
-    nvgStrokeWidth(v, 3);
-    nvgStroke(v);
-    if (press_time_ < .09f)
-        rect(v, r.x, r.y, r.w, r.h, nvgRGBA(250, 248, 243, 26), radius);
+    const float a = reduced_motion_ ? 1.f : .65f + .35f * ease(focus_time_, .14f);
+    // Soft luminous outer halo
+    nvgBeginPath(v); nvgRoundedRect(v, r.x - 5.5f, r.y - 5.5f, r.w + 11.f, r.h + 11.f, rad + 5.5f);
+    nvgStrokeColor(v, nvgRGBA(255, 255, 255, int(36 * a)));
+    nvgStrokeWidth(v, 5.f); nvgStroke(v);
+    // Precision titanium-white ring
+    nvgBeginPath(v); nvgRoundedRect(v, r.x - 3.f, r.y - 3.f, r.w + 6.f, r.h + 6.f, rad + 3.f);
+    nvgStrokeColor(v, nvgRGBA(245, 245, 247, int(245 * a)));
+    nvgStrokeWidth(v, 2.2f); nvgStroke(v);
+    if (press_time_ < .09f) rect(v, r.x, r.y, r.w, r.h, nvgRGBA(255, 255, 255, 24), rad);
 }
 void MusicView::paint_sidebar(NVGcontext *v, const Snapshot &s) {
-    rect(v, 0, 0, 208, ui::MiniTop, nvgRGB(23, 24, 28));
-    line(v, 208, 0, 208, ui::MiniTop, nvgRGB(44, 45, 51));
-    if (app_icon_ < 0)
-        app_icon_ = nvgCreateImage(v, BRLS_ASSET("icon/icon.png"), NVG_IMAGE_GENERATE_MIPMAPS);
+    rect(v, 0, 0, 208, ui::MiniTop, kSidebar);
+    line(v, 208, 0, 208, ui::MiniTop, kHairline, 1.f);
+    if (app_icon_ < 0) app_icon_ = nvgCreateImage(v, BRLS_ASSET("icon/icon.png"), NVG_IMAGE_GENERATE_MIPMAPS);
     if (app_icon_ > 0) {
-        nvgBeginPath(v);
-        nvgRoundedRect(v, 24, 39, 35, 35, 9);
-        nvgFillPaint(v, nvgImagePattern(v, 24, 39, 35, 35, 0, app_icon_, 1));
-        nvgFill(v);
+        soft_shadow(v, 24, 38, 34, 34, 9, 12.f, 95);
+        fill_paint(v, 24, 38, 34, 34, 9, nvgImagePattern(v, 24, 38, 34, 34, 0, app_icon_, 1));
+        stroke_rect(v, 24, 38, 34, 34, 9, nvgRGBA(255, 255, 255, 36), 1.f);
     }
-    text(v, 69, 59, 21, white, "CloudTune", 133);
-    text(v, 70, 78, 10, muted, "NX  ·  MUSIC PLAYER", 130);
-    text(v, 33, 118, 12, muted, "探索音乐", 145);
-    text(v, 33, 285, 12, muted, "音乐资料库", 145);
+    text(v, 68, 56, 19, kWhite, "CloudTune", 132);
+    rect(v, 68, 63, 28, 15, kSelBg, 4);
+    text(v, 74, 74, 10, kSelText, "NX", 22);
+    text(v, 28, 118, 11, kSubtle, "探索", 145);
+    text(v, 28, 285, 11, kSubtle, "资料库", 145);
+    line(v, 24, 456, 184, 456, kHairline, 1.f);
     for (int i = 0; i < 8; ++i) {
         const auto r = nav_rect(i);
-        const bool active = NavOrder[i] == static_cast<int>(s.page);
-        const bool focused = region_ == ui::Region::Sidebar && i == nav_;
-        if (active || focused)
-            rect(v, r.x, r.y, r.w, r.h, active ? selected_bg : raised, 10);
-        if (active)
-            rect(v, r.x, r.y + 13, 3, 14, red, 1);
-        const auto color = active ? selected_text : focused ? white : muted;
-        nav_icon(v, NavOrder[i], 46, r.y + 20, color);
-        text(v, 68, r.y + 27, 16, color,
-             NavOrder[i] == static_cast<int>(Page::Account) && s.user_id ? s.nickname
-                                                                         : labels[NavOrder[i]],
-             109);
-        if (focused)
-            focus_ring(v, r);
+        const bool act = kNavOrder[i] == int(s.page), foc = region_ == ui::Region::Sidebar && i == nav_;
+        if (act) {
+            glass_panel(v, r.x, r.y, r.w, r.h, 10, kSelBg, nvgRGBA(250, 45, 72, 62));
+            rect(v, r.x + 2, r.y + 12, 3, 16, kRed, 1.5f);
+        } else if (foc) {
+            glass_panel(v, r.x, r.y, r.w, r.h, 10, kRaised, kHairlineStrong);
+        }
+        const auto col = act ? kSelText : foc ? kWhite : kMuted;
+        nav_icon(v, kNavOrder[i], 44, r.y + 20, col);
+        text(v, 66, r.y + 26, 15, col, kNavOrder[i] == int(Page::Account) && s.user_id ? s.nickname : kLabels[kNavOrder[i]], 114);
+        if (foc) focus_ring(v, r, 10);
     }
 }
 void MusicView::paint_list(NVGcontext *v, const Snapshot &s) {
-    const auto controls = headers(s);
+    const auto ctrls = headers(s);
     if (s.collection) {
-        cover(v, s,
-              collection_cover_.empty() && !s.items.empty() ? s.items.front().cover
-                                                            : collection_cover_,
-              248, 70, 148, 12);
-        text(v, 420, 88, 12, selected_text, s.collection_kind == MediaKind::Album ? "专辑" : "歌单",
-             700);
-        text(v, 420, 128, 30, white, s.title, 808);
-        text(v, 420, 155, 14, muted, s.subtitle, 808);
-        text(v, 248, 251, 14, muted,
-             "歌曲  ·  " + std::to_string(s.items.size()) + (s.more ? "+" : ""), 600);
-        text(v, 1160, 251, 12, muted, "时长", 70);
+        soft_shadow(v, 248, 70, 148, 148, 14, 24.f, 140);
+        cover(v, s, collection_cover_.empty() && !s.items.empty() ? s.items.front().cover : collection_cover_, 248, 70, 148, 14);
+        text(v, 420, 88, 12, kSelText, s.collection_kind == MediaKind::Album ? "专辑" : "歌单", 700);
+        text(v, 420, 128, 30, kWhite, s.title, 808);
+        text(v, 420, 156, 14, kMuted, s.subtitle, 808);
+        line(v, 248, 232, 1240, 232, kHairline, 1.f);
+        text(v, 248, 255, 13, kSubtle, "曲目  ·  " + std::to_string(s.items.size()) + (s.more ? "+" : ""), 600);
+        text(v, 1164, 255, 12, kSubtle, "时长", 70);
     } else if (s.page == Page::Discover) {
-        // Quiet sleeve-like artwork is vector drawn; no new network or GPU blur.
-        rect(v, 248, 112, 992, 112, nvgRGB(28, 50, 51), 16);
-        nvgSave(v);
-        nvgIntersectScissor(v, 248, 112, 992, 112);
-        nvgBeginPath(v);
-        nvgRoundedRect(v, 248, 112, 992, 112, 16);
-        nvgFillPaint(v, nvgLinearGradient(v, 600, 112, 1240, 224, nvgRGBA(31, 53, 55, 0),
-                                          nvgRGBA(116, 153, 143, 125)));
-        nvgFill(v);
-        circle(v, 1065, 151, 78, nvgRGB(181, 169, 124));
-        nvgBeginPath(v);
-        nvgMoveTo(v, 790, 224);
-        nvgBezierTo(v, 920, 176, 1080, 272, 1240, 183);
-        nvgLineTo(v, 1240, 208);
-        nvgQuadTo(v, 1240, 224, 1224, 224);
-        nvgLineTo(v, 790, 224);
-        nvgClosePath(v);
-        nvgFillColor(v, nvgRGB(70, 111, 108));
-        nvgFill(v);
-        nvgRestore(v);
-        if (memories_.available()) {
-            rect(v, 248, 112, 992, 112, nvgRGB(38, 31, 32), 16);
-            memories_.draw(v, 0, {680, 112, 560, 112}, .92f, true, 16);
-            nvgBeginPath(v);
-            nvgRoundedRect(v, 668, 112, 572, 112, 16);
-            nvgFillPaint(v, nvgLinearGradient(v, 668, 112, 808, 112, nvgRGBA(38, 31, 32, 255),
-                                              nvgRGBA(38, 31, 32, 0)));
-            nvgFill(v);
-            rect(v, 1094, 187, 132, 28, nvgRGBA(16, 17, 20, 205), 14);
-            text(v, 1107, 206, 13, white, "我们的时光  ›", 112);
+        // Anodized Acoustic Feature Banner — pure music, zero clip-art
+        soft_shadow(v, 248, 112, 992, 112, 18, 22.f, 120);
+        nvgSave(v); nvgIntersectScissor(v, 248, 112, 992, 112);
+        fill_paint(v, 248, 112, 992, 112, 18,
+                   nvgLinearGradient(v, 248, 112, 1240, 224, nvgRGB(28, 20, 25), nvgRGB(18, 18, 24)));
+        fill_paint(v, 248, 112, 992, 112, 18,
+                   nvgRadialGradient(v, 1120, 168, 20, 360, nvgRGBA(250, 45, 72, 48), nvgRGBA(250, 45, 72, 0)));
+        // Precision concentric acoustic rings on the right
+        for (int ring = 0; ring < 5; ++ring) {
+            nvgBeginPath(v); nvgCircle(v, 1135, 168, 42.f + ring * 26.f);
+            nvgStrokeColor(v, nvgRGBA(255, 255, 255, 24 - ring * 4));
+            nvgStrokeWidth(v, 1.f); nvgStroke(v);
         }
-        text(v, 276, 153, 27, white,
-             memories_.available() ? "每一首歌，都有你" : "今天，从一首好歌开始", 640);
-        rect(v, 276, 168, 160, 44, white, 22);
-        play_icon(v, 298, 190, true, 12, bg);
-        text(v, 316, 196, 16, bg, "开启每日推荐", 110);
-        text(v, 248, 269, 21, white, s.title.empty() ? "值得慢慢听" : s.title, 620);
+        // Subtle ambient album mosaic on the right with obsidian vignette
+        if (grid(s) && s.items.size() >= 3) {
+            for (int m = 2; m >= 0; --m) {
+                const float mx = 948.f + m * 76.f, my = 126.f + (m == 1 ? -4.f : 4.f);
+                soft_shadow(v, mx, my, 84, 84, 11, 16.f, 140);
+                cover(v, s, s.items[m].cover, mx, my, 84, 11);
+            }
+            fill_paint(v, 900, 112, 110, 112, 0,
+                       nvgLinearGradient(v, 900, 112, 995, 112, nvgRGBA(24, 19, 24, 210), nvgRGBA(24, 19, 24, 0)));
+        } else {
+            // Calm acoustic pulse bars
+            static constexpr float kBars[] = {24, 42, 60, 36, 54, 72, 46, 28, 48, 32};
+            for (int b = 0; b < 10; ++b) {
+                const float bh = kBars[b];
+                rect(v, 976.f + b * 22.f, 168.f - bh * .5f, 6.f, bh,
+                     b == 5 ? kRed : nvgRGBA(255, 255, 255, 36), 3.f);
+            }
+        }
+        nvgRestore(v);
+        stroke_rect(v, 248, 112, 992, 112, 18, nvgRGBA(255, 255, 255, 26), 1.f);
+        text(v, 280, 152, 24, kWhite, "每日推荐", 360);
+        text(v, 280, 178, 13, kMuted, "依据你的聆听品味，每天清晨更新", 420);
+        rect(v, 520, 146, 136, 44, kWhite, 22);
+        play_icon(v, 546, 168, true, 11, kBg);
+        text(v, 564, 174, 15, kBg, "立即播放", 84);
+        text(v, 248, 266, 20, kWhite, s.title.empty() ? "精选歌单" : s.title, 600);
     } else {
-        const std::string heading = s.page == Page::Queue    ? "接下来播放"
-                                    : s.page == Page::Search ? "搜索结果"
-                                    : s.page == Page::Charts ? "发现此刻的热门音乐"
-                                                             : "收藏，随时再听";
-        text(v, 248, 198, 21, white, heading, 740);
-        if (!s.items.empty())
-            text(v, 1104, 198, 12, muted,
-                 std::to_string(s.items.size()) + (s.more ? "+ 项" : " 项"), 136);
+        const char *hd = s.page == Page::Queue ? "接下来播放" : s.page == Page::Search ? "搜索结果"
+                       : s.page == Page::Charts ? "实时榜单" : "我的收藏";
+        text(v, 248, 198, 20, kWhite, hd, 740);
+        if (!s.items.empty()) text(v, 1104, 198, 12, kSubtle, std::to_string(s.items.size()) + (s.more ? "+ 项" : " 项"), 136);
     }
-    for (size_t i = 0; i < controls.size(); ++i) {
-        const auto &[r, label] = controls[i];
-        if (!(s.page == Page::Discover && !s.collection)) {
-            button(v, r.x, r.y, r.w, label, s.collection && i == 0);
-        } else if (i > 0 && !(memories_.available() && i == 1))
-            text(v, r.x + 4, r.y + 28, 14, white, label, r.w - 8);
-        if (region_ == ui::Region::Header && header_ == static_cast<int>(i))
-            focus_ring(v, r, 12);
+    for (size_t i = 0; i < ctrls.size(); ++i) {
+        const auto &[r, lbl] = ctrls[i];
+        const bool is_foc = region_ == ui::Region::Header && header_ == int(i);
+        if (s.page == Page::Discover && !s.collection) {
+            if (i > 0) {
+                glass_panel(v, r.x, r.y, r.w, r.h, 18, is_foc ? kRaised : kPanel, is_foc ? kHairlineStrong : kHairline);
+                nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
+                nvgFontSize(v, 13);
+                const float tw = nvgTextBounds(v, 0, 0, lbl.c_str(), nullptr, nullptr);
+                text(v, r.x + std::max(10.f, (r.w - tw) * .5f), r.y + 23, 13, is_foc ? kWhite : kMuted, lbl, r.w - 16);
+            }
+            if (is_foc) focus_ring(v, r, 18.f);
+        } else {
+            button(v, r.x, r.y, r.w, lbl, s.collection && i == 0);
+            if (is_foc) focus_ring(v, r, 11);
+        }
     }
     if (s.items.empty()) {
         if (s.busy) {
             for (int i = 0; i < 4; ++i) {
-                const float left = 248 + i * 258;
-                rect(v, left, 296, 218, 114, raised, 10);
-                rect(v, left, 426, 170, 12, raised, 4);
-                rect(v, left, 450, 116, 10, panel, 4);
+                const float lx = 248 + i * 258.f;
+                glass_panel(v, lx, 296, 218, 218, 12, kPanel, kHairline);
+                rect(v, lx, 526, 156, 12, kRaised, 6);
+                rect(v, lx, 548, 98, 10, kPanel, 5);
             }
-            if (region_ == ui::Region::Content)
-                focus_ring(v, {248, 296, 218, 164});
-            text(v, 631, 512, 17, muted, "正在加载音乐…", 400);
+            if (region_ == ui::Region::Content) focus_ring(v, {248, 296, 218, 218}, 12);
+            text(v, 668, 412, 16, kMuted, "正在加载音乐…", 300);
         } else {
-            circle(v, 744, 320, 43, raised);
-            circle(v, 744, 320, 24, selected_bg);
-            circle(v, 744, 320, 6, red);
-            const std::string title =
-                !s.error.empty() ? "暂时无法加载音乐"
-                : s.page == Page::Search
-                    ? (s.search_query.empty() ? "下一首喜欢的歌，从这里开始" : "没有找到相关音乐")
-                : s.page == Page::Queue ? "播放队列还是空的"
-                                        : "你的音乐，等你来收藏";
-            text(v, 480, 394, 23, white, title, 680);
-            text(v, 480, 423, 14, muted,
-                 !s.error.empty() ? s.error
-                 : s.page == Page::Search ? "输入歌名、歌手或专辑，按 X 切换搜索分类"
-                 : s.page == Page::Library && !s.user_id ? "登录后同步歌单、收藏与我喜欢的音乐"
-                                                         : "前往发现音乐，选择一张歌单开始播放",
-                 700);
-            const std::string action = s.page == Page::Search                  ? "输入关键词"
-                                       : s.page == Page::Library && !s.user_id ? "前往登录"
-                                                                               : "重新加载";
-            button(v, 632, 440, 224, action);
-            if (region_ == ui::Region::Content)
-                focus_ring(v, {632, 440, 224, 44});
+            circle(v, 744, 316, 42, kPanel);
+            nvgBeginPath(v); nvgCircle(v, 744, 316, 42); nvgStrokeColor(v, kHairline); nvgStrokeWidth(v, 1.f); nvgStroke(v);
+            circle(v, 744, 316, 16, kSelBg);
+            circle(v, 744, 316, 5, kRed);
+            text(v, 480, 392, 22, kWhite, !s.error.empty() ? "暂时无法加载音乐"
+                 : s.page == Page::Search ? (s.search_query.empty() ? "搜索你想听的音乐" : "没有找到匹配的结果")
+                 : s.page == Page::Queue ? "播放队列为空" : "资料库暂无内容", 680);
+            text(v, 480, 420, 14, kMuted, !s.error.empty() ? s.error
+                 : s.page == Page::Search ? "输入歌名、艺人或专辑，按 X 切换搜索分类"
+                 : s.page == Page::Library && !s.user_id ? "登录网易云音乐账号以同步你的歌单与收藏"
+                 : "前往「发现」选择一张歌单开始聆听", 700);
+            button(v, 632, 440, 224, s.page == Page::Search ? "输入关键词" : s.page == Page::Library && !s.user_id ? "前往登录" : "重新加载", true);
+            if (region_ == ui::Region::Content) focus_ring(v, {632, 440, 224, 44}, 11);
         }
         return;
     }
     const float top = content_top(s);
-    const int columns = grid(s) ? 4 : 1;
-    const int visible = visible_rows(s) * columns;
-    for (int k = 0; k < visible; ++k) {
-        const int i = scroll_ * columns + k;
-        if (i >= static_cast<int>(s.items.size()) + (s.more ? 1 : 0))
-            break;
-        const bool focused = region_ == ui::Region::Content && i == selection_;
-        const bool more = i == static_cast<int>(s.items.size());
+    const int cols = grid(s) ? 4 : 1, vis = visible_rows(s) * cols, total = int(s.items.size()) + (s.more ? 1 : 0);
+    for (int k = 0; k < vis; ++k) {
+        const int i = scroll_ * cols + k;
+        if (i >= total) break;
+        const bool foc = region_ == ui::Region::Content && i == selection_, more = i == int(s.items.size());
         if (grid(s)) {
             const auto r = ui::card(k, top);
             if (more) {
-                rect(v, r.x, r.y, 218, 218, raised, 10);
-                text(v, r.x + 85, r.y + 128, 44, white, "+", 60);
-                text(v, r.x, r.y + 244, 17, white, "加载更多音乐", 218);
-                text(v, r.x, r.y + 268, 14, muted, "A 继续浏览", 218);
+                glass_panel(v, r.x, r.y, 218, 218, 12, kPanel, foc ? kHairlineStrong : kHairline);
+                text(v, r.x + 92, r.y + 124, 40, kMuted, "+", 40);
+                text(v, r.x, r.y + 244, 16, kWhite, "加载更多", 218);
+                text(v, r.x, r.y + 266, 13, kMuted, "按 A 继续浏览", 218);
             } else {
                 const auto &m = s.items[i];
-                const float grow =
-                    focused && !reduced_motion_ ? 2.725f * ease(focus_time_, .16f) : 0;
-                cover(v, s, m.cover, r.x - grow, r.y - grow, 218 + 2 * grow, 10);
-                if (focused) {
-                    circle(v, r.x + 188, r.y + 188, 19, white);
-                    play_icon(v, r.x + 188, r.y + 188, true, 13, bg);
+                const float g = foc && !reduced_motion_ ? 3.f * ease(focus_time_, .16f) : 0;
+                soft_shadow(v, r.x - g, r.y - g, 218 + 2 * g, 218 + 2 * g, 12, foc ? 24.f : 14.f, foc ? 155 : 95);
+                cover(v, s, m.cover, r.x - g, r.y - g, 218 + 2 * g, 12);
+                if (foc) {
+                    soft_shadow(v, r.x + 168, r.y + 168, 38, 38, 19, 12.f, 140);
+                    circle(v, r.x + 187, r.y + 187, 19, kRed);
+                    play_icon(v, r.x + 188, r.y + 187, true, 12, kWhite);
                 }
-                text(v, r.x, r.y + 244, 17, white, m.title, 218);
-                text(v, r.x, r.y + 268, 14, muted,
-                     m.artist.empty() ? std::to_string(m.count) + " 首音乐" : m.artist, 218);
+                text(v, r.x, r.y + 244, 16, kWhite, m.title, 218);
+                text(v, r.x, r.y + 266, 13, kMuted, m.artist.empty() ? std::to_string(m.count) + " 首曲目" : m.artist, 218);
             }
-            if (focused)
-                focus_ring(v, r, 11);
+            if (foc) focus_ring(v, r, 12);
         } else {
             const auto r = ui::row(k, top);
-            if (focused)
-                rect(v, r.x, r.y, r.w, r.h, raised, 9);
+            const bool playing = !more && !airplay_source(playback_) && s.items[i].id == playback_.track_id;
+            if (foc) glass_panel(v, r.x, r.y, r.w, r.h, 10, kRaised, kHairlineStrong);
+            else if (playing) glass_panel(v, r.x, r.y, r.w, r.h, 10, nvgRGBA(250, 45, 72, 22), nvgRGBA(250, 45, 72, 54));
+            else if (k < vis - 1) line(v, r.x + 52, r.y + r.h + 4, r.x + r.w - 8, r.y + r.h + 4, nvgRGBA(255, 255, 255, 10), 1.f);
             if (more) {
-                text(v, r.x + 26, r.y + 32, 17, white, "加载更多结果…", 930);
+                text(v, r.x + 26, r.y + 31, 16, kWhite, "加载更多结果…", 930);
             } else {
                 const auto &m = s.items[i];
-                const bool playing = !airplay_source(playback_) && m.id == playback_.track_id;
                 if (playing) {
+                    const bool live = playback_.state == NcmPlayback_Playing && !reduced_motion_;
                     for (int j = 0; j < 3; ++j) {
-                        const float height = 8 + (j == 1 ? 9 : 4);
-                        rect(v, 262 + j * 5, r.y + 32 - height, 3, height, selected_text, 1);
+                        const float h = live ? 6.f + 10.f * (.5f + .5f * std::sin(angle_ * 14.f + j * 1.9f))
+                                             : (j == 1 ? 15.f : 9.f);
+                        rect(v, 263 + j * 5.5f, r.y + 33 - h, 3.f, h, kRed, 1.5f);
                     }
-                } else
-                    text(v, 261, r.y + 31, 12, muted, std::to_string(i + 1), 34);
-                cover(v, s, m.cover, 300, r.y + 4, 42, 6);
-                text(v, 358, r.y + 23, 17, playing ? selected_text : white, m.title, 640);
-                text(v, 358, r.y + 44, 13, muted,
-                     m.artist + (m.album.empty() ? "" : " · " + m.album), 640);
-                if (s.likes.count(m.id))
-                    text(v, 1078, r.y + 32, 18, selected_text, "♥", 36);
-                text(v, 1154, r.y + 31, 14, muted, duration_text(m.duration_ms), 72);
+                } else {
+                    text(v, 262, r.y + 30, 12, kSubtle, std::to_string(i + 1), 34);
+                }
+                cover(v, s, m.cover, 300, r.y + 4, 42, 7);
+                text(v, 358, r.y + 23, 16, playing ? kSelText : kWhite, m.title, 640);
+                text(v, 358, r.y + 43, 12, kMuted, m.artist + (m.album.empty() ? "" : " · " + m.album), 640);
+                if (s.likes.count(m.id)) text(v, 1078, r.y + 32, 17, kRed, "♥", 36);
+                text(v, 1154, r.y + 30, 13, kSubtle, duration_text(m.duration_ms), 72);
             }
-            if (focused)
-                focus_ring(v, r, 9);
+            if (foc) focus_ring(v, r, 10);
         }
     }
-    const int total = static_cast<int>(s.items.size()) + (s.more ? 1 : 0);
-    if (total > visible) {
-        const float height = grid(s) ? 266 : ui::RowPitch * (visible_rows(s) - 1) + ui::RowHeight;
-        const float thumb = std::max(22.f, height * visible / total);
-        rect(v, 1256, top, 3, height, raised, 1);
-        rect(v, 1256,
-             top + (height - thumb) *
-                       std::min(1.f, float(scroll_ * columns) / std::max(1, total - visible)),
-             3, thumb, muted, 1);
+    if (total > vis) {
+        const float h = grid(s) ? 266.f : ui::RowPitch * (visible_rows(s) - 1) + ui::RowHeight;
+        const float th = std::max(24.f, h * vis / total);
+        rect(v, 1256, top, 3, h, nvgRGBA(255, 255, 255, 16), 1.5f);
+        rect(v, 1256, top + (h - th) * std::min(1.f, float(scroll_ * cols) / std::max(1, total - vis)), 3, th, kMuted, 1.5f);
     }
 }
 void MusicView::paint_player(NVGcontext *v, const Snapshot &s, bool full) {
-    const bool incoming = airplay_source(playback_);
-    const bool paused = playback_.state != NcmPlayback_Playing;
-    const bool has_source = playback_.track_id || incoming;
-    std::string title = has_source ? status_text(playback_.title) : "还没有开始播放";
-    std::string artist = has_source ? status_text(playback_.artist) : "发现一首好歌，让游戏更动听";
-    if (incoming && title.empty())
-        title = "AirPlay";
-    if (incoming && artist.empty())
-        artist = "局域网音频接收";
-    std::string artwork;
-    if (!incoming)
-        for (const auto &m : s.queue)
-            if (m.id == playback_.track_id) {
-                artwork = m.cover;
-                break;
-            }
+    const bool inc = airplay_source(playback_), paused = playback_.state != NcmPlayback_Playing;
+    const bool has = playback_.track_id || inc;
+    std::string title = has ? status_text(playback_.title) : "未在播放";
+    std::string artist = has ? status_text(playback_.artist) : "选择一首喜欢的曲目开始聆听";
+    if (inc && title.empty()) title = "AirPlay";
+    if (inc && artist.empty()) artist = "局域网无损音频接收";
+    const auto art = track_artwork(s, playback_);
     if (full) {
-        if (photo_background_ && memories_.available()) {
-            memories_.draw(v, 0, {0, 0, 1280, ui::HintsTop}, .24f, false, 0);
-            nvgBeginPath(v);
-            nvgRect(v, 0, 0, 1280, ui::HintsTop);
-            nvgFillPaint(v, nvgLinearGradient(v, 400, 0, 1040, 0, nvgRGBA(16, 17, 20, 45),
-                                              nvgRGBA(16, 17, 20, 220)));
-            nvgFill(v);
-            nvgBeginPath(v);
-            nvgRect(v, 0, 0, 1280, ui::HintsTop);
-            nvgFillPaint(v, nvgLinearGradient(v, 0, 430, 0, ui::HintsTop, nvgRGBA(16, 17, 20, 0),
-                                              nvgRGBA(16, 17, 20, 255)));
-            nvgFill(v);
-        }
-        // A single radial wash stays inexpensive on Switch. No full-screen blur.
-        nvgBeginPath(v);
-        nvgRect(v, 0, 0, 1280, ui::HintsTop);
-        nvgFillPaint(v, nvgRadialGradient(v, 289, 324, 70, 570, nvgRGBA(80, 58, 64, 100),
-                                          nvgRGBA(16, 17, 20, 0)));
-        nvgFill(v);
-        text(v, 52, 58, 17, muted, "‹  返回音乐", 170);
-        text(v, 1026, 58, 14, muted,
-             incoming                            ? "AirPlay · 实时音频"
-             : playback_.repeat == NcmRepeat_One ? "单曲循环"
-             : playback_.shuffle                 ? "随机播放"
-             : playback_.repeat == NcmRepeat_All ? "列表循环"
-                                                 : "顺序播放",
-             214);
-        vinyl(v, s, 289, 336, 207);
-        text(v, 641, 120, 12, selected_text, incoming ? "AIRPLAY" : "正在播放", 540);
-        text(v, 641, 170, 39, white, title, 559);
-        text(v, 643, 204, 17, muted, artist, 553);
-        if (incoming) {
-            text(v, 643, 310, 27, white, "音乐从你的设备而来", 553);
-            text(v, 643, 356, 18, muted,
-                 playback_.state == NcmPlayback_Error ? "音频输出异常，请查看接收设置"
-                 : paused                             ? "本地音频已暂停"
-                                                      : "正在接收局域网音频",
-                 553);
-            text(v, 643, 398, 16, muted, "L / R 结束投送并切回网易云", 553);
-        } else if (s.lyrics.empty()) {
-            text(v, 643, 328, 24, white, playback_.track_id ? "让音乐自己说话" : "在这里，听见热爱",
-                 553);
-            text(v, 643, 370, 17, muted,
-                 playback_.track_id ? "这首歌暂无滚动歌词" : "选择一首音乐，开始你的聆听时光", 553);
-        } else {
-            const int active = lyric_index(s.lyrics, playback_.position_ms);
-            const int first = std::max(0, active - 1);
-            nvgSave(v);
-            nvgIntersectScissor(v, 638, 237, 570, 230);
-            for (int i = std::max(0, first - 1); i < std::min<int>(s.lyrics.size(), first + 5);
-                 ++i) {
-                const auto &lyric = s.lyrics[i].text;
-                const auto separator = lyric.find('\n');
-                const float baseline = 266 + (i - first) * 66 + lyric_offset_;
-                text(v, 643, baseline, i == active ? 27 : 21, i == active ? white : muted,
-                     lyric.substr(0, separator), 553);
-                if (separator != std::string::npos)
-                    text(v, 644, baseline + 24, 14, i == active ? selected_text : muted,
-                         lyric.substr(separator + 1), 552);
-            }
+        // Subtle Acoustic Room Glow — whisper-soft album wash + dual studio lighting
+        if (const int tex = cover_texture(v, s, art); tex > 0) {
+            nvgSave(v); nvgIntersectScissor(v, 0, 0, 1280, ui::HintsTop);
+            fill_paint(v, -120, -240, 1520, 1520, 0, nvgImagePattern(v, -120, -240, 1520, 1520, 0, tex, .07f));
+            fill_paint(v, 0, 0, 1280, ui::HintsTop, 0,
+                       nvgLinearGradient(v, 160, 0, 960, 0, nvgRGBA(10, 10, 12, 160), nvgRGBA(10, 10, 12, 242)));
+            fill_paint(v, 0, 0, 1280, ui::HintsTop, 0,
+                       nvgLinearGradient(v, 0, 340, 0, ui::HintsTop, nvgRGBA(10, 10, 12, 0), nvgRGBA(10, 10, 12, 252)));
             nvgRestore(v);
         }
-        button(v, 641, 484, 310,
-               incoming                            ? "X  AirPlay 接收设置"
-               : s.likes.count(playback_.track_id) ? "X  已喜欢 · 播放选项"
-                                                   : "X  喜欢与播放选项");
-        text(v, 974, 512, 14, muted, "↑ ↓ 调节音量", 226);
-        line(v, 80, 558, 1200, 558, raised);
+        fill_paint(v, 0, 0, 1280, ui::HintsTop, 0,
+                   nvgRadialGradient(v, 289, 336, 40, 520, nvgRGBA(250, 45, 72, 34), nvgRGBA(10, 10, 12, 0)));
+        // Clean floating top controls
+        glass_panel(v, 48, 30, 112, 38, 19, nvgRGBA(255, 255, 255, 12), kHairline);
+        text(v, 76, 54, 15, kWhite, "‹  返回", 72);
+        const std::string mode_lbl = inc ? "AirPlay · 实时" : playback_.repeat == NcmRepeat_One ? "单曲循环"
+                                   : playback_.shuffle ? "随机播放" : playback_.repeat == NcmRepeat_All ? "列表循环" : "顺序播放";
+        glass_panel(v, 1068, 30, 160, 38, 19, nvgRGBA(255, 255, 255, 10), kHairline);
+        circle(v, 1088, 49, 4, inc ? kMint : paused ? kSubtle : kRed);
+        text(v, 1100, 54, 13, kMuted, mode_lbl, 116);
+        // Precision Hi-Fi Turntable
+        vinyl(v, s, 289, 332, 204);
+        // Track Metadata
+        text(v, 641, 118, 12, kSelText, inc ? "AIRPLAY" : "正在播放", 540);
+        text(v, 641, 166, 36, kWhite, title, 560);
+        text(v, 643, 200, 16, kMuted, artist, 553);
+        // Apple Music-Style Spatial Lyrics
+        if (inc) {
+            text(v, 643, 308, 25, kWhite, "正在接收 AirPlay 音频", 553);
+            text(v, 643, 348, 16, kMuted, playback_.state == NcmPlayback_Error ? "音频输出异常，请按 X 检查接收设置"
+                 : paused ? "本地音频已暂停" : "音量与进度由发送端设备控制", 553);
+            text(v, 643, 386, 14, kSubtle, "按 L / R 结束投送并切回网易云音乐", 553);
+        } else if (s.lyrics.empty()) {
+            text(v, 643, 326, 22, kWhite, playback_.track_id ? "纯音乐 / 暂无歌词" : "准备就绪", 553);
+            text(v, 643, 362, 15, kMuted, playback_.track_id ? "静心聆听旋律本身" : "返回浏览并选择任意曲目", 553);
+        } else {
+            const int act = lyric_index(s.lyrics, playback_.position_ms), first = std::max(0, act - 1);
+            nvgSave(v); nvgIntersectScissor(v, 636, 234, 574, 236);
+            for (int i = std::max(0, first - 1); i < std::min<int>(s.lyrics.size(), first + 5); ++i) {
+                const auto &ly = s.lyrics[i].text; const auto sep = ly.find('\n');
+                const float y = 268 + (i - first) * 66 + lyric_offset_;
+                const int dist = std::abs(i - act);
+                const float alpha = dist == 0 ? 1.f : dist == 1 ? .46f : .22f;
+                nvgSave(v); nvgGlobalAlpha(v, alpha);
+                if (i == act) circle(v, 645, y - 8, 3.5f, kRed);
+                text(v, i == act ? 660.f : 643.f, y, i == act ? 26.f : 20.f, kWhite, ly.substr(0, sep), 544);
+                if (sep != std::string::npos)
+                    text(v, i == act ? 660.f : 644.f, y + 23, 13, i == act ? kMuted : kSubtle, ly.substr(sep + 1), 542);
+                nvgRestore(v);
+            }
+            // Subtle top & bottom lyric viewport fade
+            fill_paint(v, 636, 234, 574, 26, 0, nvgLinearGradient(v, 0, 234, 0, 260, nvgRGBA(10, 10, 12, 180), nvgRGBA(10, 10, 12, 0)));
+            fill_paint(v, 636, 444, 574, 26, 0, nvgLinearGradient(v, 0, 444, 0, 470, nvgRGBA(10, 10, 12, 0), nvgRGBA(10, 10, 12, 210)));
+            nvgRestore(v);
+        }
+        button(v, 641, 484, 310, inc ? "X  AirPlay 接收设置" : s.likes.count(playback_.track_id) ? "X  已喜欢 · 播放选项" : "X  喜欢与播放选项");
+        text(v, 974, 512, 13, kSubtle, "↑ ↓ 调节音量", 226);
+        line(v, 80, 558, 1200, 558, kHairline, 1.f);
     } else {
-        rect(v, 0, ui::MiniTop, 1280, 84, nvgRGB(27, 29, 34));
-        line(v, 0, ui::MiniTop, 1280, ui::MiniTop, nvgRGB(49, 51, 57));
-        const float fade = reduced_motion_ ? 1 : ease(cover_time_, .22f);
-        if (fade < 1)
-            cover(v, s, previous_artwork_, 32, 595, 52, 7);
-        nvgSave(v);
-        nvgGlobalAlpha(v, fade);
-        cover(v, s, artwork, 32, 595, 52, 7);
-        nvgRestore(v);
-        text(v, 101, 617, 17, white, title, 295);
-        text(v, 101, 640, 14, muted, artist, 295);
+        // Frosted Obsidian Mini-Player Dock
+        rect(v, 0, ui::MiniTop, 1280, 84, kDock);
+        line(v, 0, ui::MiniTop, 1280, ui::MiniTop, nvgRGBA(255, 255, 255, 24), 1.f);
+        const float fade = reduced_motion_ ? 1.f : ease(cover_time_, .22f);
+        soft_shadow(v, 32, 595, 52, 52, 8, 12.f, 110);
+        if (fade < 1) cover(v, s, previous_artwork_, 32, 595, 52, 8);
+        nvgSave(v); nvgGlobalAlpha(v, fade); cover(v, s, art, 32, 595, 52, 8); nvgRestore(v);
+        text(v, 101, 617, 16, kWhite, title, 295);
+        text(v, 101, 639, 13, kMuted, artist, 295);
     }
-    const auto prev = ui::transport(1, full), play = ui::transport(2, full),
-               next = ui::transport(3, full);
+    const auto prev = ui::transport(1, full), play = ui::transport(2, full), next = ui::transport(3, full);
     skip_icon(v, prev.x + prev.w / 2, prev.y + prev.h / 2, false);
-    circle(v, play.x + play.w / 2, play.y + play.h / 2, full ? 26 : 22, white);
-    play_icon(v, play.x + play.w / 2, play.y + play.h / 2, paused, 17, bg);
+    const float pr = full ? 26.f : 22.f;
+    soft_shadow(v, play.x + play.w / 2 - pr, play.y + play.h / 2 - pr, pr * 2, pr * 2, pr, 14.f, 130);
+    circle(v, play.x + play.w / 2, play.y + play.h / 2, pr, full ? kRed : kWhite);
+    play_icon(v, play.x + play.w / 2 + (paused ? 1.f : 0.f), play.y + play.h / 2, paused, 16, full ? kWhite : kBg);
     skip_icon(v, next.x + next.w / 2, next.y + next.h / 2, true);
     if (full) {
-        text(v, 94, 609, 14, muted, "音量 " + std::to_string(playback_.volume_permille / 10) + "%",
-             140);
-        const auto like = ui::transport(4, true);
-        text(v, like.x + 15, like.y + 35, 24,
-             incoming                            ? muted
-             : s.likes.count(playback_.track_id) ? selected_text
-                                                 : white,
-             incoming ? "—" : "♥", 40);
-        text(v, 1132, 609, 16, white, "队列", 64);
+        const float vol_ratio = std::clamp(float(playback_.volume_permille) / 1000.f, 0.f, 1.f);
+        text(v, 88, 598, 12, kSubtle, "音量 " + std::to_string(playback_.volume_permille / 10) + "%", 140);
+        rect(v, 88, 609, 132, 4, nvgRGBA(255, 255, 255, 24), 2);
+        rect(v, 88, 609, 132 * vol_ratio, 4, kWhite, 2);
+        const auto lk = ui::transport(4, true);
+        text(v, lk.x + 15, lk.y + 35, 23, inc ? kSubtle : s.likes.count(playback_.track_id) ? kRed : kMuted, inc ? "—" : "♥", 40);
+        glass_panel(v, 1120, 582, 80, 40, 10, kPanel, kHairline);
+        text(v, 1146, 608, 14, kWhite, "队列", 48);
     } else {
-        nav_icon(v, 5, 1030, 618, white);
-        text(v, 1082, 615, 12, player_.background() ? nvgRGB(169, 216, 196) : muted,
-             player_.background()               ? "BGM · 后台服务"
-             : player_.waiting_for_background() ? "后台连接中"
-                                                : "前台播放",
-             150);
-        text(v, 1082, 638, 14, muted,
-             "音量 " + std::to_string(playback_.volume_permille / 10) + "%", 150);
+        nav_icon(v, 5, 1030, 618, kMuted);
+        const bool bg_ok = player_.background(), bg_wait = player_.waiting_for_background();
+        circle(v, 1084, 610, 3.5f, bg_ok ? kMint : bg_wait ? kAmber : kSubtle);
+        text(v, 1094, 615, 12, bg_ok ? kWhite : kMuted,
+             bg_ok ? "后台服务运行中" : bg_wait ? "后台连接中" : "前台播放", 140);
+        const float vol_ratio = std::clamp(float(playback_.volume_permille) / 1000.f, 0.f, 1.f);
+        text(v, 1082, 639, 12, kSubtle, std::to_string(playback_.volume_permille / 10) + "%", 40);
+        rect(v, 1124, 633, 100, 4, nvgRGBA(255, 255, 255, 24), 2);
+        rect(v, 1124, 633, 100 * vol_ratio, 4, kMuted, 2);
     }
-    const float progress_x = full ? 540 : 620, progress_w = full ? 550 : 344;
-    const float progress_y = full ? 611 : 638;
-    text(v, progress_x, progress_y - 14, 12, muted, duration_text(playback_.position_ms), 80);
-    text(v, progress_x + progress_w - 64, progress_y - 14, 12, muted,
-         incoming ? "实时音频" : duration_text(playback_.duration_ms), 68);
-    rect(v, progress_x, progress_y, progress_w, 4, nvgRGB(66, 68, 77), 2);
-    if (incoming) {
-        rect(v, progress_x, progress_y, progress_w, 4, selected_bg, 2);
+    const float px = full ? 540.f : 620.f, pw = full ? 550.f : 344.f, py = full ? 611.f : 636.f;
+    text(v, px, py - 14, 12, kSubtle, duration_text(playback_.position_ms), 80);
+    const std::string right_time = inc ? "实时音频" : duration_text(playback_.duration_ms);
+    nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
+    nvgFontSize(v, 12);
+    const float rtw = nvgTextBounds(v, 0, 0, right_time.c_str(), nullptr, nullptr);
+    text(v, px + pw - rtw, py - 14, 12, kSubtle, right_time, rtw + 4);
+    rect(v, px, py, pw, 4, nvgRGBA(255, 255, 255, 26), 2);
+    if (inc) {
+        rect(v, px, py, pw, 4, kSelBg, 2);
     } else if (playback_.duration_ms) {
-        const float amount =
-            std::clamp(float(playback_.position_ms) / playback_.duration_ms, 0.f, 1.f);
-        rect(v, progress_x, progress_y, progress_w * amount, 4, red, 2);
+        const float ratio = std::clamp(float(playback_.position_ms) / playback_.duration_ms, 0.f, 1.f);
+        const float fw = pw * ratio;
+        rect(v, px, py, fw, 4, kRed, 2);
+        circle(v, px + fw, py + 2.f, full ? 5.5f : 4.f, kWhite);
     }
-    if (full)
-        focus_ring(v, play, 26);
-    else if (region_ == ui::Region::Playback)
-        focus_ring(v, ui::transport(transport_, false));
-    const auto message = status_text(playback_.message);
-    const std::string state =
-        playback_.state == NcmPlayback_Buffering ? "正在缓冲…"
-        : playback_.state == NcmPlayback_Error   ? message
-        : playback_.state == NcmPlayback_Playing && message.find("preview") != std::string::npos
-            ? "试听 · 完整播放取决于账号与曲目权益"
-            : "";
-    if (!state.empty()) {
-        // Status occupies a reserved line, never a song row or a focus target.
-        rect(v, full ? 540 : 620, full ? 628 : 643, full ? 550 : 344, 18, panel, 2);
-        text(v, full ? 540 : 620, full ? 642 : 657, 12,
-             playback_.state == NcmPlayback_Error ? selected_text : muted, state, full ? 550 : 344);
+    if (full) focus_ring(v, play, 26);
+    else if (region_ == ui::Region::Playback) focus_ring(v, ui::transport(transport_, false), 10);
+    const auto msg = status_text(playback_.message);
+    const std::string st = playback_.state == NcmPlayback_Buffering ? "正在缓冲…"
+                         : playback_.state == NcmPlayback_Error ? msg
+                         : playback_.state == NcmPlayback_Playing && msg.find("preview") != std::string::npos
+                               ? "试听片段 · 完整播放取决于账号权益" : "";
+    if (!st.empty()) {
+        rect(v, px, full ? 628.f : 644.f, pw, 18, full ? kBg : kDock, 2);
+        text(v, px, full ? 642.f : 657.f, 12, playback_.state == NcmPlayback_Error ? kSelText : kMuted, st, pw);
     }
 }
 void MusicView::paint_account(NVGcontext *v, const Snapshot &s) {
-    rect(v, 248, 112, 992, 372, panel, 16);
+    soft_shadow(v, 248, 112, 992, 372, 18, 22.f, 110);
+    glass_panel(v, 248, 112, 992, 372, 18, kPanel, kHairline);
     if (s.qr_url != qr_source_) {
-        qr_source_ = s.qr_url;
-        qr_.reset();
-        if (!qr_source_.empty())
-            try {
-                qr_ = std::make_unique<qrcodegen::QrCode>(qrcodegen::QrCode::encodeText(
-                    qr_source_.c_str(), qrcodegen::QrCode::Ecc::MEDIUM));
-            } catch (...) {
-            }
+        qr_source_ = s.qr_url; qr_.reset();
+        if (!qr_source_.empty()) try {
+            qr_ = std::make_unique<qrcodegen::QrCode>(qrcodegen::QrCode::encodeText(qr_source_.c_str(), qrcodegen::QrCode::Ecc::MEDIUM));
+        } catch (...) {}
     }
     if (qr_) {
-        const int n = qr_->getSize();
-        const float scale = 230.f / (n + 8);
-        rect(v, 302, 157, 230, 230, nvgRGB(255, 255, 255), 8);
-        for (int y = 0; y < n; ++y)
-            for (int x = 0; x < n; ++x)
-                if (qr_->getModule(x, y))
-                    rect(v, 302 + (x + 4) * scale, 157 + (y + 4) * scale, scale + .1f, scale + .1f,
-                         nvgRGB(0, 0, 0));
+        const int n = qr_->getSize(); const float sc = 230.f / (n + 8);
+        soft_shadow(v, 302, 157, 230, 230, 14, 18.f, 120);
+        rect(v, 302, 157, 230, 230, nvgRGB(255, 255, 255), 14);
+        for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x)
+            if (qr_->getModule(x, y)) rect(v, 302 + (x + 4) * sc, 157 + (y + 4) * sc, sc + .1f, sc + .1f, nvgRGB(10, 10, 12));
     } else {
-        rect(v, 302, 157, 230, 230, raised, 12);
-        circle(v, 417, 266, 63, selected_bg);
-        circle(v, 417, 266, 35, red);
-        circle(v, 417, 266, 9, panel);
-        text(v, 327, 367, 16, white, s.user_id ? "已登录网易云音乐" : "生成二维码后扫码", 200);
+        glass_panel(v, 302, 157, 230, 230, 14, kRaised, kHairline);
+        circle(v, 417, 256, 54, kSelBg);
+        circle(v, 417, 256, 26, kRed);
+        circle(v, 417, 256, 7, kPanel);
+        text(v, 336, 360, 15, kWhite, s.user_id ? "已登录网易云音乐" : "按 A 生成二维码", 190);
     }
-    text(v, 302, 428, 14, muted, s.qr_message.empty() ? "登录信息仅保存在此设备" : s.qr_message,
-         315);
-    text(v, 660, 162, 27, white, s.user_id ? "你好，" + s.nickname : "让喜欢的音乐，一路相随", 540);
-    text(v, 660, 199, 16, muted, "打开网易云音乐 App「扫一扫」", 540);
-    text(v, 660, 226, 16, muted, "扫码后在手机上确认登录", 540);
-    const std::string names[] = {
-        s.qr_url.empty() ? (s.user_id ? "扫码添加账号" : "生成登录二维码") : "刷新登录二维码",
-        "管理已保存账号（" + std::to_string(s.accounts.size()) + "）", "每日签到"};
+    text(v, 302, 428, 13, kMuted, s.qr_message.empty() ? "凭据仅加密保存在本地设备" : s.qr_message, 315);
+    text(v, 660, 162, 26, kWhite, s.user_id ? s.nickname : "登录网易云音乐", 540);
+    text(v, 660, 198, 15, kMuted, "使用手机网易云音乐 App 扫一扫", 540);
+    text(v, 660, 224, 15, kSubtle, "扫码后在手机端确认即可同步资料库", 540);
+    const std::string names[] = {s.qr_url.empty() ? (s.user_id ? "扫码添加账号" : "生成登录二维码") : "刷新登录二维码",
+                                 "管理已保存账号（" + std::to_string(s.accounts.size()) + "）", "每日签到"};
     for (int i = 0; i < account_rows(s); ++i) {
         const auto r = ui::account(i);
-        const bool selected = region_ == ui::Region::Content && selection_ == i;
         button(v, r.x, r.y, r.w, names[i], i == 0);
-        if (selected)
-            focus_ring(v, r);
+        if (region_ == ui::Region::Content && selection_ == i) focus_ring(v, r, 11);
     }
-    text(v, 660, 457, 14, muted,
-         s.qr_url.empty() ? "账号可在此设备上保存与切换" : "B 取消扫码，当前账号保持登录", 540);
-    text(v, 248, 532, 15, muted,
-         s.user_id ? "歌单、收藏与喜欢的音乐，会随当前账号同步。"
-                   : "登录后即可浏览你的歌单、收藏和喜欢的音乐。",
-         992);
+    text(v, 660, 456, 13, kSubtle, s.qr_url.empty() ? "支持多账号本地快速切换" : "按 B 取消扫码，当前登录状态不受影响", 540);
+    text(v, 248, 532, 14, kMuted, s.user_id ? "你的歌单、收藏与红心曲目已实时同步。" : "登录后可访问私人 FM、每日推荐与无损音质。", 992);
 }
 void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
-    const char *names[SettingsCount] = {"账号管理",       "音质",     "网络代理",
-                                        "AirPlay 1 接收", "停止播放", "退出应用"};
+    if (ota_) {
+        const auto ctrls = headers(s);
+        for (int i = 0; i < int(ctrls.size()); ++i) {
+            const auto &[r, lbl] = ctrls[i];
+            button(v, r.x, r.y, r.w, lbl, region_ == ui::Region::Header && header_ == i);
+            if (region_ == ui::Region::Header && header_ == i) focus_ring(v, r, 11);
+        }
+        ota::Status ost;
+        {
+            std::lock_guard<std::mutex> lk(ota_mutex_);
+            ost = ota_status_;
+        }
+        std::string ota_line = std::string("v" CLOUDTUNE_VERSION) +
+                               (auto_ota_ ? " · 自动更新已开启" : " · 自动更新已关闭");
+        if (!ost.message.empty()) ota_line += " · " + ost.message;
+        text(v, 344, 62, 13, kSubtle, ota_line, 676);
+    }
+    static constexpr const char *kNames[SettingsCount] = {"账号管理", "播放音质", "网络代理", "AirPlay 1 接收", "停止播放", "退出应用"};
     std::string tool = airplay_state(airplay_);
-    const auto name = status_text(airplay_.name);
-    if (!name.empty())
-        tool += " · " + name;
-    const std::vector<std::string> desc = {
+    if (const auto nm = status_text(airplay_.name); !nm.empty()) tool += " · " + nm;
+    const std::string desc[SettingsCount] = {
         s.nickname + " · 已保存 " + std::to_string(s.accounts.size()) + " 个账号",
-        quality_name(s.quality),
-        s.proxy.empty() ? "直连" : s.proxy,
-        tool,
-        player_.background()               ? "独立后台服务"
-        : player_.waiting_for_background() ? "后台连接中"
-                                           : "本应用音频引擎",
-        player_.background()               ? "退出后，后台服务继续播放"
-        : player_.waiting_for_background() ? "后台尚未就绪，请查看启动日志"
-                                           : "退出后，前台音频将停止"};
+        quality_name(s.quality), s.proxy.empty() ? "直连" : s.proxy, tool,
+        player_.background() ? "独立后台服务运行中" : player_.waiting_for_background() ? "后台连接中" : "前台音频引擎",
+        player_.background() ? "退出后后台音乐继续播放" : player_.waiting_for_background() ? "后台尚未就绪" : "退出后前台播放将停止"};
     for (int i = 0; i < SettingsCount; ++i) {
         const auto r = ui::setting(i);
-        const bool focused = region_ == ui::Region::Content && selection_ == i;
-        rect(v, r.x, r.y, r.w, r.h, focused ? raised : panel, 10);
-        text(v, 271, r.y + 40, 18, white, names[i], 260);
-        text(v, 565, r.y + 40, 16, muted, desc[i], 616);
-        text(v, 1202, r.y + 41, 24, muted, "›", 22);
-        if (focused)
-            focus_ring(v, r);
+        const bool foc = region_ == ui::Region::Content && selection_ == i;
+        glass_panel(v, r.x, r.y, r.w, r.h, 12, foc ? kRaised : kPanel, foc ? kHairlineStrong : kHairline);
+        const bool active_airplay = i == AirplaySetting && airplay_.version == NCM_AIRPLAY_VERSION &&
+                                    (airplay_.state == NcmAirplay_Ready || airplay_.state == NcmAirplay_Connected ||
+                                     airplay_.state == NcmAirplay_Playing);
+        if (active_airplay) circle(v, 266, r.y + 33, 4.f, kMint);
+        text(v, active_airplay ? 278.f : 270.f, r.y + 39, 17, kWhite, kNames[i], 250);
+        text(v, 548, r.y + 39, 15, i == ExitSetting && foc ? kSelText : kMuted, desc[i], 630);
+        text(v, 1204, r.y + 40, 22, kSubtle, "›", 20);
+        if (foc) focus_ring(v, r, 12);
     }
 }
 void MusicView::paint_hints(NVGcontext *v, const Snapshot &s) {
-    rect(v, 0, ui::HintsTop, 1280, 56, nvgRGB(19, 20, 24));
-    const auto hint = [&](float x, const std::string &key, const std::string &label, float width) {
+    rect(v, 0, ui::HintsTop, 1280, 56, kFooter);
+    line(v, 0, ui::HintsTop, 1280, ui::HintsTop, kHairline, 1.f);
+    auto hint = [&](float x, const std::string &key, const std::string &lbl, float w) {
+        const bool single = key.size() == 1 || key == "−";
+        const float kw = single ? 20.f : key.size() > 3 ? 48.f : 34.f;
         nvgBeginPath(v);
-        if (key.size() == 1)
-            nvgCircle(v, x + 10, 688, 10);
-        else
-            nvgRoundedRect(v, x, 678, key.size() > 3 ? 48 : 34, 20, 4);
-        nvgStrokeColor(v, muted);
-        nvgStrokeWidth(v, 1);
-        nvgStroke(v);
-        text(v, x + (key.size() == 1 ? 5 : 4), 693, 12, white, key, 48);
-        text(v,
-             x + (key.size() == 1  ? 27
-                  : key.size() > 3 ? 55
-                                   : 41),
-             694, 14, muted, label, width);
+        if (single) nvgCircle(v, x + 10, 691, 10);
+        else nvgRoundedRect(v, x, 681, kw, 20, 6);
+        nvgFillColor(v, nvgRGBA(255, 255, 255, 18)); nvgFill(v);
+        nvgStrokeColor(v, nvgRGBA(255, 255, 255, 50)); nvgStrokeWidth(v, 1.f); nvgStroke(v);
+        nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
+        nvgFontSize(v, 11);
+        const float tw = nvgTextBounds(v, 0, 0, key.c_str(), nullptr, nullptr);
+        text(v, x + std::max(2.f, (kw - tw) * .5f), 695.5f, 11, kWhite, key, kw);
+        text(v, x + kw + 8, 696, 13, kMuted, lbl, w);
     };
-    hint(32, "A",
-         player_open_ ? (playback_.state == NcmPlayback_Playing ? "暂停" : "播放") : "选择", 50);
-    hint(107, "B", player_open_ || s.collection ? "返回" : "导航", 50);
-    hint(182, "X", s.page == Page::Settings && !player_open_ ? "界面" : "更多", 50);
-    hint(257, "Y", playback_.state == NcmPlayback_Playing ? "暂停" : "播放", 50);
-    if (player_open_) {
-        text(v, 366, 694, 14, muted,
-             airplay_source(playback_) ? "↑ ↓ 音量" : "← → 快进 10 秒   ↑ ↓ 音量", 282);
-    } else if (s.page == Page::Settings) {
-        text(v, 366, 694, 12, muted, "X 动态效果 / 画面范围", 280);
-    }
+    const bool playing = playback_.state == NcmPlayback_Playing;
+    hint(32, "A", player_open_ ? (playing ? "暂停" : "播放") : "选择", 52);
+    hint(110, "B", player_open_ || s.collection ? "返回" : "导航", 52);
+    hint(188, "X", s.page == Page::Settings && !player_open_ ? "显示" : "选项", 52);
+    hint(266, "Y", playing ? "暂停" : "播放", 52);
+    if (player_open_) text(v, 366, 696, 13, kSubtle, airplay_source(playback_) ? "↑ ↓ 音量" : "← → 快进 10 秒   ↑ ↓ 音量", 282);
+    else if (s.page == Page::Settings) text(v, 366, 696, 12, kSubtle, "X 动效 / 画面范围 / 软件更新", 280);
     hint(696, "L/R", airplay_source(playback_) ? "切回云音乐" : "切歌", 106);
     hint(864, "ZL/ZR", "音量", 60);
-    hint(1008, "+", player_open_ ? "收起播放" : "正在播放", 100);
+    hint(1008, "+", player_open_ ? "收起" : "正在播放", 100);
     hint(1160, "−", "退出", 60);
 }
-void MusicView::draw(NVGcontext *v, float x, float y, float w, float h, brls::Style,
-                     brls::FrameContext *) {
+void MusicView::draw(NVGcontext *v, float x, float y, float w, float h, brls::Style, brls::FrameContext *) {
     begin_artwork_frame(v);
+    if (ota_) {
+        if (!boot_confirmed_) {
+            boot_confirmed_ = true;
+            ota_->confirm_boot_health();
+        }
+        if (auto_ota_ && !auto_ota_started_ && std::chrono::steady_clock::now() >= ota_auto_at_) {
+            auto_ota_started_ = true;
+            start_ota_check(false);
+        }
+        poll_ota_relaunch();
+    }
     const auto now = std::chrono::steady_clock::now();
     const float dt = std::clamp(std::chrono::duration<float>(now - last_frame_).count(), 0.f, .1f);
-    last_frame_ = now;
-    focus_time_ += dt;
-    page_time_ += dt;
-    press_time_ += dt;
-    notice_time_ += dt;
-    cover_time_ += dt;
+    last_frame_ = now; focus_time_ += dt; page_time_ += dt; press_time_ += dt; notice_time_ += dt; cover_time_ += dt;
     if (now - last_poll_ > std::chrono::milliseconds(200)) {
-        playback_ = player_.status();
-        last_poll_ = now;
-        if (!airplay_source(playback_))
-            model_.lyrics_for(playback_.track_id);
-        display_ = model_.snapshot();
-        reconcile(display_);
-        finish_play_first(display_);
+        playback_ = player_.status(); last_poll_ = now;
+        if (!airplay_source(playback_)) model_.lyrics_for(playback_.track_id);
+        display_ = model_.snapshot(); reconcile(display_); finish_play_first(display_);
         std::vector<Media> visible;
-        const auto first = static_cast<size_t>(std::max(0, grid(display_) ? scroll_ * 4 : scroll_));
+        const auto first = size_t(std::max(0, grid(display_) ? scroll_ * 4 : scroll_));
         const auto end = std::min(display_.items.size(), first + (grid(display_) ? 4 : 6));
-        if (!player_open_)
-            for (size_t i = first; i < end; ++i)
-                visible.push_back(display_.items[i]);
-        for (const auto &track : display_.queue)
-            if (track.id == playback_.track_id) {
-                visible.push_back(track);
-                break;
-            }
+        if (!player_open_) visible.insert(visible.end(), display_.items.begin() + first, display_.items.begin() + end);
+        for (const auto &t : display_.queue) if (t.id == playback_.track_id) { visible.push_back(t); break; }
         model_.ensure_artwork(visible);
     }
-    if (now - last_airplay_poll_ > std::chrono::milliseconds(500)) {
-        airplay_ = player_.airplay_status();
-        last_airplay_poll_ = now;
-    }
+    if (now - last_airplay_poll_ > std::chrono::milliseconds(500)) { airplay_ = player_.airplay_status(); last_airplay_poll_ = now; }
     if (!reduced_motion_ && playback_.state == NcmPlayback_Playing)
-        angle_ = std::fmod(angle_ + dt * (FullTurn / VinylPeriodSeconds), FullTurn);
-    const float target_arm = playback_.state == NcmPlayback_Playing ? .4f : .08f;
-    tonearm_ += (target_arm - tonearm_) * (reduced_motion_ ? 1 : std::min(1.f, dt * 12));
+        angle_ = std::fmod(angle_ + dt * (kFullTurn / kVinylPeriodSeconds), kFullTurn);
+    tonearm_ += ((playback_.state == NcmPlayback_Playing ? .4f : .08f) - tonearm_) * (reduced_motion_ ? 1.f : std::min(1.f, dt * 12));
     const auto &s = display_;
-    if (!player_open_ && s.page == Page::Account && now - last_qr_ > std::chrono::seconds(3)) {
-        model_.poll_qr();
-        last_qr_ = now;
-    }
-    if (playback_.track_id != last_track_) {
-        last_track_ = playback_.track_id;
-        last_lyric_ = -1;
-        lyric_offset_ = 0;
-        cover_time_ = 0;
-    }
-    std::string artwork;
-    if (!airplay_source(playback_))
-        for (const auto &track : s.queue)
-            if (track.id == playback_.track_id) {
-                artwork = track.cover;
-                break;
-            }
-    if (artwork != current_artwork_) {
-        previous_artwork_ = current_artwork_;
-        current_artwork_ = artwork;
-        current_artwork_texture_ = 0;
-        cover_time_ = 0;
-    }
-    const int artwork_texture = cover_texture(v, s, artwork);
-    if (artwork_texture > 0 && artwork_texture != current_artwork_texture_) {
-        current_artwork_texture_ = artwork_texture;
-        // Start the reveal when the image is ready, even after a slow download.
-        cover_time_ = 0;
-    }
-    const int lyric = airplay_source(playback_) ? -1 : lyric_index(s.lyrics, playback_.position_ms);
-    if (lyric != last_lyric_) {
-        if (last_lyric_ >= 1 && lyric == last_lyric_ + 1 && !reduced_motion_)
-            lyric_offset_ = 66;
-        else
-            lyric_offset_ = 0;
-        last_lyric_ = lyric;
-    }
-    lyric_offset_ *= reduced_motion_ ? 0 : std::max(0.f, 1 - dt * 15);
-    const auto focus = std::to_string(static_cast<int>(region_)) + ":" +
-                       std::to_string(selection_) + ":" + std::to_string(nav_) + ":" +
-                       std::to_string(header_) + ":" + std::to_string(transport_) + ":" +
-                       (player_open_ ? "player" : view_key_);
-    if (last_focus_ != focus) {
-        last_focus_ = focus;
-        focus_time_ = 0;
-    }
+    if (!player_open_ && s.page == Page::Account && now - last_qr_ > std::chrono::seconds(3)) { model_.poll_qr(); last_qr_ = now; }
+    if (playback_.track_id != last_track_) { last_track_ = playback_.track_id; last_lyric_ = -1; lyric_offset_ = 0; cover_time_ = 0; }
+    const auto art = track_artwork(s, playback_);
+    if (art != current_artwork_) { previous_artwork_ = current_artwork_; current_artwork_ = art; current_artwork_texture_ = 0; cover_time_ = 0; }
+    if (const int tex = cover_texture(v, s, art); tex > 0 && tex != current_artwork_texture_) { current_artwork_texture_ = tex; cover_time_ = 0; }
+    const int ly = airplay_source(playback_) ? -1 : lyric_index(s.lyrics, playback_.position_ms);
+    if (ly != last_lyric_) { lyric_offset_ = (last_lyric_ >= 1 && ly == last_lyric_ + 1 && !reduced_motion_) ? 66.f : 0.f; last_lyric_ = ly; }
+    lyric_offset_ *= reduced_motion_ ? 0.f : std::max(0.f, 1 - dt * 15);
+    const auto focus = std::to_string(int(region_)) + ":" + std::to_string(selection_) + ":" + std::to_string(nav_) + ":" +
+                       std::to_string(header_) + ":" + std::to_string(transport_) + ":" + (player_open_ ? "player" : view_key_);
+    if (last_focus_ != focus) { last_focus_ = focus; focus_time_ = 0; }
     const std::string notice = !s.error.empty() ? s.error : s.notice;
-    if (notice != last_notice_) {
-        last_notice_ = notice;
-        notice_time_ = 0;
-    }
+    if (notice != last_notice_) { last_notice_ = notice; notice_time_ = 0; }
+    nvgSave(v); rect(v, x, y, w, h, kBg);
+    const auto vp = ui::Viewport::fit(w, h, safe_scale_);
+    nvgTranslate(v, x + vp.x, y + vp.y); nvgScale(v, vp.scale, vp.scale); nvgIntersectScissor(v, 0, 0, 1280, 720);
+    rect(v, 0, 0, 1280, 720, kBg); focus_target_ = {0, 0, 0, 0};
+    if (!player_open_) paint_sidebar(v, s);
     nvgSave(v);
-    rect(v, x, y, w, h, bg);
-    const auto viewport = ui::Viewport::fit(w, h, safe_scale_);
-    nvgTranslate(v, x + viewport.x, y + viewport.y);
-    nvgScale(v, viewport.scale, viewport.scale);
-    nvgIntersectScissor(v, 0, 0, 1280, 720);
-    rect(v, 0, 0, 1280, 720, bg);
-    focus_target_ = {0, 0, 0, 0};
-    if (!player_open_)
-        paint_sidebar(v, s);
-    nvgSave(v);
-    const float enter = reduced_motion_ ? 1 : ease(page_time_, player_open_ ? .26f : .22f);
-    nvgGlobalAlpha(v, .65f + .35f * enter);
-    nvgTranslate(v, 0, (1 - enter) * 8);
-    if (player_open_)
-        paint_player(v, s, true);
+    const float enter = reduced_motion_ ? 1.f : ease(page_time_, player_open_ ? .24f : .20f);
+    nvgGlobalAlpha(v, .68f + .32f * enter); nvgTranslate(v, 0, (1 - enter) * 6);
+    if (player_open_) paint_player(v, s, true);
     else {
         if (!s.collection) {
-            text(v, 248, 66, 30, white,
-                 s.page == Page::Discover ? "让音乐，陪你去远方。"
-                                          : labels[static_cast<int>(s.page)],
-                 760);
-            text(v, 248, 90, 14, muted,
-                 s.page == Page::Discover ? "在掌心，听见热爱。" : s.subtitle, 900);
+            const std::string sub = s.page == Page::Discover ? "网易云音乐 · Switch"
+                                  : s.page == Page::Settings ? "音频、网络与系统偏好"
+                                  : s.page == Page::Account ? "网易云音乐多账号同步"
+                                  : s.subtitle;
+            text(v, 248, 66, 28, kWhite, kLabels[int(s.page)], 760);
+            text(v, 248, 90, 13, kMuted, sub, 900);
         }
-        if (s.page == Page::Account)
-            paint_account(v, s);
-        else if (s.page == Page::Settings)
-            paint_settings(v, s);
-        else
-            paint_list(v, s);
+        if (s.page == Page::Account) paint_account(v, s);
+        else if (s.page == Page::Settings) paint_settings(v, s);
+        else paint_list(v, s);
     }
     nvgRestore(v);
-    if (!player_open_)
-        paint_player(v, s, false);
-    if (!notice.empty() && notice_time_ < (s.error.empty() ? 2.6f : 6.f) && !s.busy) {
+    if (!player_open_) paint_player(v, s, false);
+    const float limit = s.error.empty() ? 2.6f : 6.f;
+    if (!notice.empty() && notice_time_ < limit && !s.busy) {
         nvgSave(v);
-        const float alpha =
-            reduced_motion_
-                ? 1
-                : std::min(
-                      ease(notice_time_, .14f),
-                      std::clamp(((s.error.empty() ? 2.6f : 6.f) - notice_time_) / .16f, 0.f, 1.f));
-        nvgGlobalAlpha(v, alpha);
-        rect(v, 762, 26, 478, 54, s.error.empty() ? raised : nvgRGB(52, 34, 41), 12);
-        text(v, 780, 59, 14, s.error.empty() ? white : nvgRGB(240, 200, 205), notice, 442);
+        nvgGlobalAlpha(v, reduced_motion_ ? 1.f : std::min(ease(notice_time_, .14f), std::clamp((limit - notice_time_) / .16f, 0.f, 1.f)));
+        soft_shadow(v, 762, 26, 478, 52, 14, 18.f, 140);
+        glass_panel(v, 762, 26, 478, 52, 14, s.error.empty() ? kRaised : nvgRGB(42, 20, 26),
+                    s.error.empty() ? kHairlineStrong : nvgRGBA(250, 45, 72, 100));
+        rect(v, 770, 39, 3, 26, s.error.empty() ? kMint : kRed, 1.5f);
+        text(v, 784, 57, 14, s.error.empty() ? kWhite : nvgRGB(255, 204, 210), notice, 444);
         nvgRestore(v);
     } else if (s.busy && !player_open_) {
-        circle(v, 1134, 54, 4, red);
-        text(v, 1150, 60, 14, muted, "加载中", 90);
+        glass_panel(v, 1118, 36, 122, 34, 17, kPanel, kHairline);
+        circle(v, 1138, 53, 4, kRed);
+        text(v, 1152, 58, 13, kMuted, "加载中", 76);
     }
     paint_hints(v, s);
     nvgRestore(v);

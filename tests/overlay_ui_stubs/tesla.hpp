@@ -11,7 +11,10 @@
 namespace tsl {
 struct Color { Color(int, int, int, int) {} };
 namespace gfx {
-struct Renderer { void drawCircle(int, int, int, bool, Color) {} };
+struct Renderer {
+    void drawCircle(int, int, int, bool, Color) {}
+    void drawRect(int, int, int, int, Color) {}
+};
 }
 namespace elm {
 struct Element { virtual ~Element() = default; };

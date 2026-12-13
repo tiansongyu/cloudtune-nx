@@ -118,12 +118,6 @@ struct MusicViewTestAccess {
                   {"喜欢当前歌曲", "随机播放", "顺序播放", "列表循环", "单曲循环", "停止播放"},
                   [](int) {});
     }
-    static bool photos(const MusicView &v) {
-        return v.memories_.available();
-    }
-    static void memories(MusicView &v) {
-        v.open_memories();
-    }
     static void reduced(MusicView &v, bool value) {
         v.reduced_motion_ = value;
     }
@@ -684,27 +678,7 @@ static void controller_checks(MusicView &v, Model &m, const std::string &assets)
     brls::Application::popActivity(brls::TransitionAnimation::NONE);
     ModelTestAccess::set(m, root);
     MusicViewTestAccess::sync(v, root);
-    if (MusicViewTestAccess::photos(v)) {
-        // Photo browsing must be a separate activity, even while music is loading.
-        auto loading = root;
-        loading.busy = true;
-        ModelTestAccess::set(m, loading);
-        MusicViewTestAccess::reduced(v, true);
-        MusicViewTestAccess::header(v, 1);
-        const auto depth = ModelTestAccess::depth(m);
-        v.activate();
-        require(brls::Application::getCurrentFocus() != &v,
-                "Local gallery must open while network data is busy");
-        require(m.snapshot().page == Page::Discover && ModelTestAccess::depth(m) == depth,
-                "Opening photos must preserve music navigation and history");
-        brls::Application::popActivity(brls::TransitionAnimation::NONE);
-        require(brls::Application::getCurrentFocus() == &v &&
-                    MusicViewTestAccess::region(v) == ui::Region::Header,
-                "Closing photos must restore the music header focus");
-        MusicViewTestAccess::reduced(v, false);
-        ModelTestAccess::set(m, root);
-    }
-    MusicViewTestAccess::header(v, MusicViewTestAccess::photos(v) ? 2 : 1);
+    MusicViewTestAccess::header(v, 1);
     v.activate();
     require(
         m.snapshot().notice == "正在调频",
@@ -763,8 +737,6 @@ int main(int argc, char **argv) try {
         while (brls::Application::mainLoop()) {
             if (scene == "modal" && frames == 30)
                 MusicViewTestAccess::modal(*view);
-            if (scene == "memories" && frames == 30)
-                MusicViewTestAccess::memories(*view);
             if ((check || check_content) && frames > 12)
                 brls::Application::quit();
             if (frame_limit > 0 && frames >= frame_limit)
