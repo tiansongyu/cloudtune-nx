@@ -459,14 +459,28 @@ if [[ "$target" == "github" || "$target" == "both" ]]; then
         echo "  Release ${gh_tag} already exists; uploading binary assets before latest.json..."
         gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$gh_assets_dir/"*
         gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$tmp_stage/latest.json"
-        gh release edit "$gh_tag" --repo "$gh_repo" --title "$gh_title" "${gh_notes_args[@]}" --draft=false --latest
     else
         echo "  Creating draft release ${gh_tag}, uploading assets, then publishing atomically..."
         gh release create "$gh_tag" --repo "$gh_repo" --draft --title "$gh_title" "${gh_notes_args[@]}"
         gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$gh_assets_dir/"*
         gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$tmp_stage/latest.json"
-        gh release edit "$gh_tag" --repo "$gh_repo" --draft=false --latest
     fi
+
+    # Publish/activate release atomically via GitHub REST API (works across all gh CLI versions).
+    gh_rel_id="$(gh api "repos/${gh_repo}/releases?per_page=30" --jq ".[] | select(.tag_name == \"${gh_tag}\") | .id" | head -n 1)"
+    [[ -n "$gh_rel_id" ]] || { echo "Failed to resolve GitHub release ID for ${gh_tag}" >&2; exit 1; }
+    if [[ -n "$notes_file" && -f "$notes_file" ]]; then
+        gh_body="$(cat "$notes_file")"
+    else
+        gh_body="${notes:-CloudTune NX ${version} (build ${build_num})}"
+    fi
+    gh api -X PATCH "repos/${gh_repo}/releases/${gh_rel_id}" \
+        -f "tag_name=${gh_tag}" \
+        -f "name=${gh_title}" \
+        -f "body=${gh_body}" \
+        -F "draft=false" \
+        -F "prerelease=false" \
+        -f "make_latest=true" >/dev/null
 
     echo "[3/4] Verifying live GitHub Releases HTTPS endpoints with bundled cacert.pem..."
     verify_live_manifest "https://github.com/${gh_repo}/releases/latest/download/latest.json" "$version" "$build_num"
