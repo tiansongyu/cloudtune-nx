@@ -455,9 +455,8 @@ if [[ "$target" == "github" || "$target" == "both" ]]; then
         echo "  Release ${gh_tag} already exists; uploading ${sd_zip_name} and pruning extra assets..."
         gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$sd_zip_path"
     else
-        echo "  Creating draft release ${gh_tag}, uploading ${sd_zip_name}, then publishing atomically..."
-        gh release create "$gh_tag" --repo "$gh_repo" --draft --title "$gh_title" "${gh_notes_args[@]}"
-        gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$sd_zip_path"
+        echo "  Creating draft release ${gh_tag} with ${sd_zip_name}, then publishing atomically..."
+        gh release create "$gh_tag" "$sd_zip_path" --repo "$gh_repo" --draft --title "$gh_title" "${gh_notes_args[@]}"
     fi
 
     # Publish/activate release atomically via GitHub REST API (works across all gh CLI versions).
