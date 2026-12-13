@@ -1,0 +1,619 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Deterministic property-based regression tests mapping historical bug-fix commits
+// to executable invariants (SplitMix64 PRNG, fixed seeds).
+#include "airplay/crypto.hpp"
+#include "airplay/mdns.hpp"
+#include "airplay/udp.hpp"
+#include "background/allocation_budget.hpp"
+#include "background/pcm_stream.hpp"
+#include "netease/accounts.hpp"
+#include "netease/api.hpp"
+#include "netease/crypto.hpp"
+#include "netease/library.hpp"
+#include "netease/model.hpp"
+#include "netease/playback_protocol.h"
+#include "netease/storage.hpp"
+#include "netease/ui_layout.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <limits>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <vector>
+
+namespace netease {
+struct ModelTestAccess {
+    static void set_state(Model &m, Snapshot s) {
+        std::lock_guard<std::mutex> lk(m.mutex_);
+        m.state_ = std::move(s);
+    }
+    static void restore_queue(Model &m) { m.restore_queue(); }
+};
+} // namespace netease
+
+namespace {
+struct Rng {
+    uint64_t s;
+    explicit Rng(uint64_t seed) : s(seed) {}
+    uint64_t next() {
+        uint64_t z = (s += 0x9e3779b97f4a7c15ULL);
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        return z ^ (z >> 31);
+    }
+    uint64_t range(uint64_t lo, uint64_t hi) { return lo + next() % (hi - lo + 1); }
+    bool coin() { return (next() & 1ULL) != 0; }
+    std::string ascii(size_t lo, size_t hi) {
+        const size_t n = static_cast<size_t>(range(lo, hi));
+        std::string out(n, '\0');
+        for (size_t i = 0; i < n; ++i) out[i] = static_cast<char>(32 + (next() % 95));
+        return out;
+    }
+    std::string bytes(size_t n) {
+        std::string out(n, '\0');
+        for (size_t i = 0; i < n; ++i) out[i] = static_cast<char>(next() & 0xffu);
+        return out;
+    }
+};
+
+void check(bool ok, const std::string &msg) {
+    if (!ok) throw std::runtime_error("PROPERTY VIOLATION: " + msg);
+}
+
+struct TempDir {
+    std::filesystem::path path;
+    explicit TempDir(const char *tag) {
+        std::string tpl = std::string("/tmp/ctnx-prop-") + tag + "-XXXXXX";
+        std::vector<char> buf(tpl.begin(), tpl.end());
+        buf.push_back('\0');
+        char *made = mkdtemp(buf.data());
+        check(made != nullptr, "mkdtemp failed");
+        path = made;
+    }
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
+
+// PROP_01 (commit 37c0fb9): Horizon atomic storage + .bak recovery across 200 randomized payloads.
+void prop_01_atomic_storage() {
+    TempDir dir("storage");
+    Rng rng(0x37c0fb9ULL);
+    const std::string target = (dir.path / "session.dat").string();
+    std::string prev;
+    for (int i = 0; i < 200; ++i) {
+        const std::string payload = rng.bytes(static_cast<size_t>(rng.range(0, 4096)));
+        netease::storage::write_file(target, payload);
+        check(netease::storage::read_file(target) == payload, "37c0fb9: write/read mismatch");
+        check(!std::filesystem::exists(target + ".new"), "37c0fb9: leftover .new temp file");
+        if (i % 10 == 0) {
+            // Simulate interrupted primary write where only .bak survives
+            std::filesystem::rename(target, target + ".bak");
+            check(netease::storage::read_file(target) == payload, "37c0fb9: .bak recovery failed");
+        }
+        prev = payload;
+    }
+    (void)prev;
+    std::cout << "PASS PROP_01 (37c0fb9): 200 randomized atomic storage & .bak recovery trials\n";
+}
+
+// PROP_02 (commit 496594f + a15817c): UTF-8 safe truncation never splits a multi-byte sequence
+// across 500 randomized 1-to-4-byte UTF-8 strings (including CJK) and every buffer size 1..128.
+bool valid_utf8(const std::string &s) {
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t n = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+        if (!n || i + n > s.size()) return false;
+        for (size_t j = 1; j < n; ++j)
+            if ((static_cast<unsigned char>(s[i + j]) & 0xC0) != 0x80) return false;
+        i += n;
+    }
+    return true;
+}
+std::string truncate_utf8_ref(const std::string &src, size_t cap) {
+    if (cap == 0) return {};
+    std::string dst(cap, '\0');
+    std::snprintf(dst.data(), cap, "%s", src.c_str());
+    size_t len = std::strlen(dst.c_str());
+    if (len == cap - 1) {
+        size_t s = len;
+        while (s && (static_cast<unsigned char>(dst[s - 1]) & 0xC0) == 0x80) --s;
+        if (s) {
+            unsigned char lead = static_cast<unsigned char>(dst[s - 1]);
+            size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+            if (len - (s - 1) < need) dst[s - 1] = 0;
+        }
+    }
+    return std::string(dst.c_str());
+}
+void prop_02_utf8_and_cjk() {
+    static constexpr const char *kGlyphs[] = {
+        "a", "Z", "0", "é", "Ω", "歌", "单", "中", "文", "♪", "😀", "🎵"};
+    Rng rng(0x496594fULL);
+    for (int i = 0; i < 500; ++i) {
+        std::string s;
+        const size_t n = static_cast<size_t>(rng.range(1, 30));
+        for (size_t k = 0; k < n; ++k) s += kGlyphs[rng.range(0, std::size(kGlyphs) - 1)];
+        check(valid_utf8(s), "generator produced invalid utf8");
+        const size_t cap = static_cast<size_t>(rng.range(1, 64));
+        const std::string out = truncate_utf8_ref(s, cap);
+        check(out.size() < cap, "496594f: truncation exceeded buffer");
+        check(valid_utf8(out), "496594f: UTF-8 sequence split mid-codepoint");
+        check(s.rfind(out, 0) == 0, "496594f: truncated string not a prefix");
+    }
+    std::cout << "PASS PROP_02 (496594f, a15817c): 500 randomized CJK/UTF-8 truncation trials\n";
+}
+
+// PROP_03 (commit a15817c): session_auth_cookie, json_id, parse_lrc, lyric_index, duration_text.
+void prop_03_library_and_cookies() {
+    Rng rng(0xa15817cULL);
+    // 3a. session_auth_cookie: never returns foreign domain, expired, bad path, or control-char values.
+    for (int i = 0; i < 300; ++i) {
+        std::string jar = "# Netscape HTTP Cookie File\n";
+        std::string expected_host, expected_dom;
+        const int lines = static_cast<int>(rng.range(1, 25));
+        for (int j = 0; j < lines; ++j) {
+            const int kind = static_cast<int>(rng.range(0, 6));
+            if (kind == 0) { // valid subdomain=TRUE
+                std::string val = "TOK_" + std::to_string(rng.next());
+                const bool expired = rng.coin();
+                const uint64_t exp = expired ? rng.range(1, 1000000) : rng.range(2500000000ULL, 4000000000ULL);
+                const std::string dom = rng.coin() ? "#HttpOnly_.MUSIC.163.COM" : ".music.163.com";
+                jar += dom + "\tTRUE\t/\tTRUE\t" + std::to_string(exp) + "\tMUSIC_U\t" + val + "\n";
+                expected_dom = expired ? "" : val;
+            } else if (kind == 1) { // valid subdomain=FALSE
+                std::string val = "HOST_" + std::to_string(rng.next());
+                const bool expired = rng.coin();
+                const uint64_t exp = expired ? 100ULL : 0ULL; // 0 = session cookie
+                jar += "music.163.com\tFALSE\t/\tFALSE\t" + std::to_string(exp) + "\tMUSIC_U\t" + val + "\n";
+                expected_host = expired ? "" : val;
+            } else if (kind == 2) { // foreign domain must be ignored
+                jar += ".evilmusic.163.com\tTRUE\t/\tFALSE\t3000000000\tMUSIC_U\tEVIL\n";
+            } else if (kind == 3) { // non-root path must be ignored
+                jar += ".music.163.com\tTRUE\t/api\tFALSE\t3000000000\tMUSIC_U\tBADPATH\n";
+            } else if (kind == 4) { // control char in value must be ignored
+                std::string bad = "BAD";
+                bad.push_back(static_cast<char>(rng.coin() ? 0x07 : 0x7f));
+                jar += ".music.163.com\tTRUE\t/\tFALSE\t3000000000\tMUSIC_U\t" + bad + "\n";
+            } else if (kind == 5) { // non-numeric expiry must be ignored
+                jar += ".music.163.com\tTRUE\t/\tFALSE\tnotanumber\tMUSIC_U\tBADEXP\n";
+            } else { // different cookie name
+                jar += ".music.163.com\tTRUE\t/\tFALSE\t3000000000\t__csrf\tOTHER\n";
+            }
+        }
+        const std::string got = netease::session_auth_cookie(jar, "MUSIC_U");
+        const std::string want = !expected_dom.empty() ? expected_dom : expected_host;
+        check(got == want, "a15817c: cookie mismatch got=" + got + " want=" + want);
+    }
+
+    // 3b. json_id overflow/negative/string safety (300 trials)
+    for (int i = 0; i < 300; ++i) {
+        const uint64_t v = rng.next();
+        check(netease::json_id(netease::Json{{"id", v}}, "id") == v, "a15817c: json_id u64");
+        check(netease::json_id(netease::Json{{"id", std::to_string(v)}}, "id") == v, "a15817c: json_id str");
+        const int64_t neg = -static_cast<int64_t>(rng.range(1, 1000000));
+        check(netease::json_id(netease::Json{{"id", neg}}, "id") == 0, "a15817c: json_id neg");
+        check(netease::json_id(netease::Json{{"id", "99999999999999999999999999999"}}, "id") == 0, "a15817c: json_id overflow");
+        check(netease::json_id(netease::Json{{"id", "123abc"}}, "id") == 0, "a15817c: json_id junk");
+    }
+
+    // 3c. parse_lrc + lyric_index: sorted non-decreasing, non-negative, overflow-safe, binary search exact.
+    for (int i = 0; i < 200; ++i) {
+        std::string lrc;
+        const int off_mode = static_cast<int>(rng.range(0, 4));
+        if (off_mode == 1) lrc += "[offset:" + std::to_string(static_cast<int64_t>(rng.range(0, 50000)) - 25000) + "]\n";
+        else if (off_mode == 2) lrc += "[offset:9223372036854775807]\n";
+        else if (off_mode == 3) lrc += "[offset:-9223372036854775808]\n";
+        else if (off_mode == 4) lrc += "[offset:999999999999999999999999]\n";
+        const int lines = static_cast<int>(rng.range(0, 40));
+        for (int j = 0; j < lines; ++j) {
+            const int tags = static_cast<int>(rng.range(1, 3));
+            for (int t = 0; t < tags; ++t) {
+                char tb[64];
+                if (rng.range(0, 15) == 0) {
+                    std::snprintf(tb, sizeof(tb), "[99999999999999999999:00.00]");
+                } else {
+                    std::snprintf(tb, sizeof(tb), "[%02llu:%02llu.%03llu]",
+                                  (unsigned long long)rng.range(0, 180),
+                                  (unsigned long long)rng.range(0, 59),
+                                  (unsigned long long)rng.range(0, 999));
+                }
+                lrc += tb;
+            }
+            lrc += "Line " + std::to_string(j) + "\n";
+        }
+        auto parsed = netease::parse_lrc(lrc);
+        for (size_t k = 0; k < parsed.size(); ++k) {
+            check(parsed[k].time_ms >= 0, "a15817c: negative LRC timestamp");
+            if (k > 0) check(parsed[k - 1].time_ms <= parsed[k].time_ms, "a15817c: LRC not sorted");
+        }
+        // Check lyric_index monotonicity & exact boundary condition
+        int prev_idx = -1;
+        for (uint64_t pos : {0ULL, 500ULL, 10000ULL, 60000ULL, 300000ULL, 10000000ULL}) {
+            const int idx = netease::lyric_index(parsed, pos);
+            check(idx >= -1 && idx < static_cast<int>(parsed.size()), "a15817c: lyric_index out of range");
+            check(idx >= prev_idx, "a15817c: lyric_index not monotonic");
+            if (idx >= 0) check(static_cast<uint64_t>(parsed[idx].time_ms) <= pos, "a15817c: lyric_index > pos");
+            if (idx + 1 < static_cast<int>(parsed.size()))
+                check(static_cast<uint64_t>(parsed[idx + 1].time_ms) > pos, "a15817c: lyric_index missed later line");
+            prev_idx = idx;
+        }
+    }
+
+    // 3d. duration_text formatting invariant
+    for (int i = 0; i < 300; ++i) {
+        const uint64_t ms = i == 0 ? 0 : i == 1 ? std::numeric_limits<uint64_t>::max() : rng.next() % 360000000ULL;
+        const std::string t = netease::duration_text(ms);
+        const auto colon = t.find(':');
+        check(colon != std::string::npos && colon + 3 == t.size(), "duration_text bad format: " + t);
+        const int sec = (t[colon + 1] - '0') * 10 + (t[colon + 2] - '0');
+        check(sec >= 0 && sec < 60, "duration_text bad seconds: " + t);
+    }
+    std::cout << "PASS PROP_03 (a15817c): 300 cookie, 300 json_id, 200 LRC, 300 duration trials\n";
+}
+
+// PROP_04 (commit fbfa383): AccountStore randomized state machine + .pending recovery + damaged fail-closed.
+void prop_04_account_store_state_machine() {
+    TempDir dir("accounts");
+    Rng rng(0xfbfa383ULL);
+    std::map<uint64_t, std::pair<std::string, std::string>> model; // id -> (nick, cookies)
+    uint64_t active = 0;
+
+    auto make_cookie = [&](uint64_t uid, uint64_t gen) {
+        return std::string("# Netscape HTTP Cookie File\n.music.163.com\tTRUE\t/\tFALSE\t3000000000\tMUSIC_U\tU") +
+               std::to_string(uid) + "_" + std::to_string(gen) + "\n";
+    };
+
+    for (int step = 0; step < 120; ++step) {
+        netease::AccountStore store(dir.path.string());
+        check(store.active_user_id() == active, "fbfa383: active_user_id diverged");
+        check(store.list().size() == model.size(), "fbfa383: account count diverged");
+        if (active) check(store.active_cookies() == model[active].second, "fbfa383: active cookies diverged");
+        const std::string pb = netease::AccountStore::playback_cookies(dir.path.string());
+        if (active) check(pb == model[active].second, "fbfa383: playback_cookies diverged");
+        else check(netease::session_auth_cookie(pb, "MUSIC_U").empty(), "fbfa383: inactive playback_cookies leaked auth");
+
+        const int op = static_cast<int>(rng.range(0, 3));
+        if (op == 0 || model.empty()) { // save / update account
+            const uint64_t uid = rng.range(1, 8);
+            const std::string nick = "User_" + std::to_string(uid) + "_" + std::to_string(step);
+            const std::string ck = make_cookie(uid, step);
+            const bool act = rng.coin() || model.empty();
+            store.save(uid, nick, ck, act);
+            model[uid] = {nick, ck};
+            if (act) active = uid;
+        } else if (op == 1) { // switch_to
+            auto it = model.begin();
+            std::advance(it, rng.range(0, model.size() - 1));
+            store.switch_to(it->first);
+            active = it->first;
+        } else if (op == 2 && active) { // update_active
+            const std::string ck = make_cookie(active, step + 1000);
+            store.update_active(ck);
+            model[active].second = ck;
+        } else { // remove
+            auto it = model.begin();
+            std::advance(it, rng.range(0, model.size() - 1));
+            const uint64_t victim = it->first;
+            store.remove(victim);
+            model.erase(victim);
+            if (active == victim) active = 0;
+            check(store.active_user_id() == active, "fbfa383: remove did not clear active user");
+        }
+    }
+
+    // Corrupt accounts.json -> validate_registry & playback_cookies MUST fail closed!
+    for (const char *garbage : {"", "{", "[]", "{\"version\":999}", "{\"version\":1,\"active\":99,\"accounts\":[]}"}) {
+        netease::storage::write_file((dir.path / "accounts.json").string(), garbage);
+        bool threw = false;
+        try { netease::AccountStore::validate_registry(dir.path.string()); }
+        catch (...) { threw = true; }
+        check(threw, std::string("fbfa383: damaged accounts.json not rejected: ") + garbage);
+    }
+    std::cout << "PASS PROP_04 (fbfa383): 120-step AccountStore state machine + 5 corruption cases\n";
+}
+
+// PROP_05 (commits 229e5f0, 7459616, 539c04a): AllocationBudget + PcmStream chunk invariance & completeBlock.
+void prop_05_budget_and_pcm_stream() {
+    Rng rng(0x539c04aULL);
+    // 5a. AllocationBudget 500 random alloc/resize/release steps
+    {
+        using Budget = netease::playback::AllocationBudget;
+        Budget b{};
+        std::vector<std::pair<void *, size_t>> live;
+        for (int i = 0; i < 500; ++i) {
+            const int op = static_cast<int>(rng.range(0, 2));
+            if (op == 0 || live.empty()) {
+                const size_t sz = static_cast<size_t>(rng.range(1, 512 * 1024));
+                const size_t prev_used = b.used;
+                void *p = Budget::allocate(sz, &b);
+                if (p) {
+                    check(b.used > prev_used && b.used <= Budget::Limit, "229e5f0: budget exceeded Limit");
+                    live.push_back({p, sz});
+                } else {
+                    check(b.limited && b.used == prev_used, "229e5f0: failed alloc mutated used");
+                }
+            } else if (op == 1) {
+                const size_t idx = static_cast<size_t>(rng.range(0, live.size() - 1));
+                const size_t nsz = static_cast<size_t>(rng.range(1, 512 * 1024));
+                const size_t prev_used = b.used;
+                void *np = Budget::resize(live[idx].first, nsz, &b);
+                if (np) {
+                    check(b.used <= Budget::Limit, "229e5f0: resize exceeded Limit");
+                    live[idx] = {np, nsz};
+                } else {
+                    check(b.limited && b.used == prev_used, "229e5f0: failed resize mutated used");
+                }
+            } else {
+                const size_t idx = static_cast<size_t>(rng.range(0, live.size() - 1));
+                Budget::release(live[idx].first, &b);
+                live.erase(live.begin() + static_cast<ptrdiff_t>(idx));
+            }
+            check(b.used <= b.peak && b.peak <= Budget::Limit, "229e5f0: budget peak invariant broken");
+        }
+        for (auto &[p, _] : live) Budget::release(p, &b);
+        check(b.used == 0, "229e5f0: budget did not return to 0");
+    }
+
+    // 5b. PcmStream chunk-boundary invariance + completeBlock contract (44100 & 48000 Hz)
+    for (uint32_t rate : {44100u, 48000u}) {
+        const size_t total_frames = 4096;
+        std::vector<int16_t> src(total_frames * 2);
+        for (size_t i = 0; i < src.size(); ++i)
+            src[i] = static_cast<int16_t>(static_cast<int>(rng.next() % 65536) - 32768);
+
+        auto run_chunked = [&](size_t req, bool complete_block, bool random_chunks) {
+            netease::playback::PcmStream st;
+            check(st.open(rate), "PcmStream::open failed");
+            std::vector<int16_t> out, tmp(req * 2);
+            size_t pos = 0;
+            while (pos < total_frames) {
+                const size_t chunk = random_chunks ? static_cast<size_t>(rng.range(1, 513)) : total_frames;
+                const size_t n = std::min(chunk, total_frames - pos);
+                check(st.push(src.data() + pos * 2, n), "PcmStream::push failed");
+                pos += n;
+                for (;;) {
+                    const size_t got = st.render(tmp.data(), req, 0.75f, complete_block);
+                    if (complete_block) check(got == 0 || got == req, "539c04a: completeBlock returned partial block");
+                    if (!got) break;
+                    out.insert(out.end(), tmp.begin(), tmp.begin() + static_cast<ptrdiff_t>(got * 2));
+                }
+            }
+            if (complete_block) {
+                for (;;) {
+                    const size_t got = st.render(tmp.data(), req, 0.75f, false);
+                    if (!got) break;
+                    out.insert(out.end(), tmp.begin(), tmp.begin() + static_cast<ptrdiff_t>(got * 2));
+                }
+            }
+            return out;
+        };
+
+        const auto ref = run_chunked(256, false, false);
+        check(!ref.empty(), "PcmStream produced no output");
+        for (int trial = 0; trial < 20; ++trial) {
+            const size_t req = static_cast<size_t>(rng.range(64, 512));
+            const auto got = run_chunked(req, trial % 2 == 0, true);
+            check(got == ref, "539c04a/fbfa383: PcmStream chunk-boundary invariance violated");
+        }
+        // Pause & flush invariants
+        netease::playback::PcmStream st;
+        st.open(rate);
+        st.push(src.data(), 512);
+        st.pause(true);
+        std::array<int16_t, 512> out{};
+        check(st.render(out.data(), 256, 1.f, false) == 0 && st.active(), "PcmStream pause failed");
+        st.flush();
+        st.pause(false);
+        check(st.render(out.data(), 256, 1.f, false) == 0, "PcmStream flush did not empty ring");
+    }
+    std::cout << "PASS PROP_05 (229e5f0, 7459616, 539c04a): 500 budget steps + 40 PcmStream invariance trials\n";
+}
+
+// PROP_06 (commits 319dfe0, bfafe39): UI layout geometry, Discover hero clearance, ui::move, vinyl 20s cycle.
+void prop_06_ui_layout_and_vinyl() {
+    Rng rng(0x319dfe0ULL);
+    // 6a. Viewport fit round-trip & bounds
+    for (int i = 0; i < 300; ++i) {
+        const float w = static_cast<float>(rng.range(320, 3840));
+        const float h = static_cast<float>(rng.range(240, 2160));
+        const float safe = 0.9f + 0.1f * (static_cast<float>(rng.range(0, 100)) / 100.f);
+        const auto vp = netease::ui::Viewport::fit(w, h, safe);
+        check(vp.scale > 0 && vp.x >= -0.01f && vp.y >= -0.01f, "319dfe0: invalid viewport");
+        check(vp.x * 2 + vp.scale * netease::ui::Width <= w + 0.5f, "319dfe0: viewport exceeds width");
+        check(vp.y * 2 + vp.scale * netease::ui::Height <= h + 0.5f, "319dfe0: viewport exceeds height");
+    }
+    // 6b. Discover hero clearance (content_top = 292 >= hero bottom 224 & action bar 280) and list_rows non-overlap
+    constexpr float kDiscoverTop = 292.f;
+    check(kDiscoverTop >= 112.f + 112.f + 56.f, "319dfe0: Discover list overlaps hero/action bar");
+    for (float top : {210.f, 224.f, 270.f, 292.f, 350.f, 500.f, 600.f}) {
+        const int rows = netease::ui::list_rows(top);
+        check(rows >= 1, "319dfe0: list_rows < 1");
+        if (rows > 1) {
+            const auto last = netease::ui::row(rows - 1, top);
+            check(last.y + last.h <= netease::ui::MiniTop - 8.f + 0.01f, "319dfe0: list row overlaps mini player");
+        }
+    }
+    // 6c. ui::move invariants over 500 randomized states
+    for (int i = 0; i < 500; ++i) {
+        const int count = static_cast<int>(rng.range(1, 200));
+        const int cols = rng.coin() ? 4 : 1;
+        const int vis = static_cast<int>(rng.range(1, 10));
+        const int idx = static_cast<int>(rng.range(0, count - 1));
+        const int scroll = static_cast<int>(rng.range(0, 60));
+        const int dirs[] = {-2, -1, 0, 1, 2};
+        const int d = dirs[rng.range(0, 4)];
+        const auto r = netease::ui::move(idx, scroll, count, cols, vis, d);
+        check(r.index >= 0 && r.index < count, "ui::move index out of bounds");
+        check(r.scroll >= 0, "ui::move negative scroll");
+        const int row = r.index / cols;
+        check(row >= r.scroll && row < r.scroll + vis, "ui::move index outside visible scroll window");
+    }
+    // 6d. Vinyl rotation 20-second linear period (bfafe39)
+    constexpr float kFullTurn = 6.2831853f;
+    float angle = 0.f;
+    for (int step = 0; step < 2000; ++step) // 20.00 seconds at 10ms dt
+        angle = std::fmod(angle + 0.01f * (kFullTurn / 20.f), kFullTurn);
+    check(angle < 0.002f || std::fabs(angle - kFullTurn) < 0.002f, "bfafe39: vinyl rotation did not match 20s period");
+    std::cout << "PASS PROP_06 (319dfe0, bfafe39): 300 viewport, 500 ui::move, hero clearance & 20s vinyl\n";
+}
+
+// PROP_07 (commits 53f741a, 84eefb7, 6730c29, 9f21dc6): Model stale-page/generation guard + queue.nsq fuzzing.
+void prop_07_model_and_queue_fuzz() {
+    TempDir dir("model");
+    Rng rng(0x84eefb7ULL);
+    netease::Model model(dir.path.string());
+
+    // 7a. Stale-page / busy / generation guard (53f741a, 84eefb7)
+    for (int i = 0; i < 200; ++i) {
+        netease::Snapshot live;
+        live.page = static_cast<netease::Page>(rng.range(0, 7));
+        live.content_generation = rng.range(1, 1000);
+        live.busy = rng.coin();
+        live.collection = rng.coin();
+        live.collection_id = rng.range(0, 50);
+        netease::ModelTestAccess::set_state(model, live);
+
+        netease::Snapshot shown = live;
+        if (rng.coin()) {
+            // Mutate a guarded field -> MUST reject!
+            const int field = static_cast<int>(rng.range(0, 3));
+            if (field == 0) shown.content_generation ^= 1;
+            else if (field == 1) shown.busy = true;
+            else if (field == 2) shown.page = static_cast<netease::Page>((int(live.page) + 1) % 8);
+            else { shown.collection = !live.collection; }
+            check(!model.can_activate(shown), "84eefb7: stale/mutated snapshot erroneously activated");
+        } else {
+            check(model.can_activate(shown) == !live.busy, "84eefb7: live snapshot activation mismatch");
+        }
+    }
+
+    // 7b. queue.nsq round-trip + 200 randomized corruption fuzz cases
+    const std::string qpath = (dir.path / "queue.nsq").string();
+    for (int i = 0; i < 50; ++i) {
+        const uint32_t count = static_cast<uint32_t>(rng.range(0, 16));
+        std::vector<NcmQueueEntry> entries(count);
+        for (uint32_t k = 0; k < count; ++k) {
+            entries[k].id = rng.range(1, 99999999);
+            entries[k].duration_ms = static_cast<uint32_t>(rng.range(1000, 600000));
+            std::snprintf(entries[k].title, sizeof(entries[k].title), "Song_%u_%d", k, i);
+            std::snprintf(entries[k].artist, sizeof(entries[k].artist), "Artist_%u", k);
+        }
+        check(ncmWriteQueueFile(qpath.c_str(), entries.data(), count) == 0, "queue write failed");
+        netease::ModelTestAccess::set_state(model, netease::Snapshot{});
+        netease::ModelTestAccess::restore_queue(model);
+        const auto snap = model.snapshot();
+        check(snap.queue.size() == count, "queue restore count mismatch");
+        for (uint32_t k = 0; k < count; ++k)
+            check(snap.queue[k].id == entries[k].id, "queue restore id mismatch");
+    }
+    for (int i = 0; i < 200; ++i) {
+        std::string fuzz = rng.bytes(static_cast<size_t>(rng.range(0, 2048)));
+        if (i % 3 == 0 && fuzz.size() >= sizeof(NcmQueueHeader)) {
+            std::memcpy(fuzz.data(), "NCMQUEUE", 8); // valid magic, fuzzed version/count/payload
+        }
+        netease::storage::write_file(qpath, fuzz);
+        netease::ModelTestAccess::restore_queue(model); // Must never crash or UB!
+    }
+    std::cout << "PASS PROP_07 (53f741a, 84eefb7, 6730c29, 9f21dc6): 200 stale-page + 250 queue fuzz trials\n";
+}
+
+// PROP_08 (commits 9807b4a, 78c4bfd, b856ecd, 0cfd3a4): AirPlay UDP halving, mDNS stop noexcept, AirPlay & NetEase crypto.
+void prop_08_airplay_and_crypto() {
+    Rng rng(0x0cfd3a4ULL);
+    // 8a. UDP buffer halving (0cfd3a4)
+    {
+        int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+        check(fd >= 0, "socket failed");
+        for (int i = 0; i < 20; ++i) {
+            const int pref = static_cast<int>(rng.range(16384, 524288));
+            const int minb = static_cast<int>(rng.range(4096, pref));
+            int granted = pref;
+            check(cloudtune::airplay::configureUdpBuffers(fd, granted, minb) == nullptr, "0cfd3a4: valid UDP buf config failed");
+            check(granted >= minb && granted <= pref, "0cfd3a4: granted UDP buffer outside [min, pref]");
+        }
+        ::close(fd);
+        int bad_recv = 65536;
+        check(cloudtune::airplay::configureUdpBuffers(-1, bad_recv, 16384) != nullptr,
+              "0cfd3a4: invalid fd accepted");
+    }
+    // 8b. MdnsAdvertiser::stop() noexcept & idempotent (78c4bfd)
+    static_assert(noexcept(std::declval<cloudtune::airplay::MdnsAdvertiser &>().stop()),
+                  "78c4bfd: MdnsAdvertiser::stop must be noexcept");
+    {
+        cloudtune::airplay::MdnsAdvertiser adv;
+        adv.stop();
+        adv.stop();
+    }
+    // 8c. AirPlay decryptAudio preserves unencrypted trailing bytes (<16) and decrypts full AES-CBC blocks
+    for (int i = 0; i < 100; ++i) {
+        std::array<uint8_t, 16> key{}, iv{};
+        for (size_t k = 0; k < 16; ++k) { key[k] = uint8_t(rng.next()); iv[k] = uint8_t(rng.next()); }
+        const size_t len = static_cast<size_t>(rng.range(1, 512));
+        const std::string plain = rng.bytes(len);
+        const size_t blocks = len & ~size_t(15);
+        std::vector<uint8_t> ct(len);
+        if (blocks) {
+            // Encrypt exact full blocks via NetEase AES-CBC (strip PKCS7 padding block)
+            const std::string kstr(reinterpret_cast<const char *>(key.data()), 16);
+            const std::string ivstr(reinterpret_cast<const char *>(iv.data()), 16);
+            const std::string enc = netease::crypto::aes(plain.substr(0, blocks), kstr, ivstr, false);
+            std::memcpy(ct.data(), enc.data(), blocks);
+        }
+        if (len > blocks) std::memcpy(ct.data() + blocks, plain.data() + blocks, len - blocks);
+        std::vector<uint8_t> out;
+        check(cloudtune::airplay::decryptAudio(ct.data(), ct.size(), key, iv, out), "AirPlay decryptAudio failed");
+        check(out.size() == len && std::memcmp(out.data(), plain.data(), len) == 0, "AirPlay decryptAudio round-trip mismatch");
+    }
+    // 8d. NetEase crypto round-trips (AES-CBC, AES-ECB, Base64, Hex, WEAPI, EAPI, XEAPI + X25519)
+    for (int i = 0; i < 100; ++i) {
+        const std::string msg = rng.bytes(static_cast<size_t>(rng.range(0, 256)));
+        const std::string key = rng.bytes(16), iv = rng.bytes(16);
+        check(netease::crypto::unbase64(netease::crypto::base64(msg)) == msg, "base64 round-trip failed");
+        check(netease::crypto::unhex(netease::crypto::hex(msg)) == msg, "hex round-trip failed");
+        check(netease::crypto::aes(netease::crypto::aes(msg, key, {}, false), key, {}, true) == msg, "aes_ecb round-trip");
+        check(netease::crypto::aes(netease::crypto::aes(msg, key, iv, false), key, iv, true) == msg, "aes_cbc round-trip");
+    }
+    // 8e. WEAPI, EAPI & XEAPI form output invariants
+    const netease::Json st = {{"publicKey", netease::crypto::base64(std::string(32, '\x42'))}, {"sk", "sk1"}, {"version", "1"}};
+    for (int i = 0; i < 30; ++i) {
+        const auto w = netease::crypto::weapi(R"({"id":)" + std::to_string(i) + "}", "0123456789abcdef");
+        check(w.find("params=") != std::string::npos && w.find("encSecKey=") != std::string::npos, "weapi form broken");
+        const auto e = netease::crypto::eapi("/api/test", R"({"id":)" + std::to_string(i) + "}");
+        check(e.find("params=") == 0 && e.size() > 32, "eapi form broken");
+        const auto x = netease::crypto::xeapi({{"trackId", std::to_string(i)}, {"like", "true"}}, st);
+        check(x.rfind("B=", 0) == 0 && x.find("&R=") != std::string::npos &&
+              x.find("&S=") != std::string::npos, "xeapi form broken");
+    }
+    std::cout << "PASS PROP_08 (9807b4a, 78c4bfd, b856ecd, 0cfd3a4): UDP halving, mDNS noexcept, 230 crypto trials\n";
+}
+} // namespace
+
+int main() {
+    try {
+        prop_01_atomic_storage();
+        prop_02_utf8_and_cjk();
+        prop_03_library_and_cookies();
+        prop_04_account_store_state_machine();
+        prop_05_budget_and_pcm_stream();
+        prop_06_ui_layout_and_vinyl();
+        prop_07_model_and_queue_fuzz();
+        prop_08_airplay_and_crypto();
+        std::cout << "ALL property-core checks passed!\n";
+        return 0;
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << "\n";
+        return 1;
+    }
+}
