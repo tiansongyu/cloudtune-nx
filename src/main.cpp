@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "netease/ota.hpp"
+#include "netease/performance.hpp"
 #include "netease/ui.hpp"
 #include <borealis.hpp>
 #include <cstdlib>
@@ -40,6 +41,9 @@ int main(int argc, char **argv) {
         std::error_code dir_ec;
         std::filesystem::create_directories(directory, dir_ec);
         startup_trace(directory, "start v" CLOUDTUNE_VERSION, true);
+        netease::SwitchPerformance performance;
+        performance.initialize(netease::load_performance_preference(directory));
+        startup_trace(directory, performance.trace_line());
         brls::Logger::setLogLevel(brls::LogLevel::LOG_INFO);
         if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
             startup_trace(directory, "fail: curl_global_init");
@@ -101,6 +105,8 @@ int main(int argc, char **argv) {
         startup_trace(directory, "model_ok");
         if (!boot_notice.empty())
             model.report(boot_notice);
+        else if (const auto ps = performance.state(); ps.is_switch && !ps.application_mode)
+            model.report("相册受限模式：长按 R 打开任意游戏或用 Forwarder 启用完整性能");
         if (!player.start_tools())
             model.report(player.error());
         startup_trace(directory, "tools_ok");
@@ -115,14 +121,20 @@ int main(int argc, char **argv) {
             if (!player.clear_account())
                 throw std::runtime_error(player.error());
         });
-        auto *music_view = new netease::MusicView(model, player, ota_updater.get());
+        auto *music_view = new netease::MusicView(model, player, ota_updater.get(), &performance);
+        auto focus_sub = brls::Application::getWindowFocusChangedEvent()->subscribe([&](bool focused) {
+            performance.set_focused(focused);
+            startup_trace(directory, performance.trace_line());
+        });
         bool shut_down = false;
         auto shutdown = [&] {
             if (shut_down) return;
             shut_down = true;
+            brls::Application::getWindowFocusChangedEvent()->unsubscribe(focus_sub);
             music_view->stop_ota();
             player.shutdown();
             model.stop();
+            performance.shutdown();
         };
         brls::Application::getExitEvent()->subscribe(shutdown);
         brls::Application::pushActivity(new brls::Activity(music_view));

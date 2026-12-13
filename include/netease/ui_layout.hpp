@@ -75,7 +75,7 @@ inline int list_rows(float top) {
     return std::max(1, 1 + static_cast<int>((MiniTop - 8 - top - RowHeight) / RowPitch));
 }
 inline Rect setting(int row) {
-    return {MainLeft, 112.f + row * 73, 992, 65};
+    return {MainLeft, 112.f + row * 64.f, 992, 56};
 }
 inline Rect account(int row) {
     return {660, 260.f + row * 56, 540, 44};

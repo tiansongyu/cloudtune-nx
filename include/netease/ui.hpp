@@ -2,6 +2,7 @@
 #pragma once
 #include "netease/model.hpp"
 #include "netease/ota.hpp"
+#include "netease/performance.hpp"
 #include "netease/player.hpp"
 #include "netease/ui_layout.hpp"
 #include "qrcodegen.hpp"
@@ -16,7 +17,8 @@
 namespace netease {
 class MusicView : public brls::View {
   public:
-    MusicView(Model &model, Player &player, ota::Updater *updater = nullptr);
+    MusicView(Model &model, Player &player, ota::Updater *updater = nullptr,
+              SwitchPerformance *performance = nullptr);
     ~MusicView() override;
     void stop_ota();
     void draw(NVGcontext *, float, float, float, float, brls::Style, brls::FrameContext *) override;
@@ -50,6 +52,7 @@ class MusicView : public brls::View {
     void account_tools();
     void account_actions(uint64_t user_id);
     void airplay_tools();
+    void performance_tools();
     void ota_tools();
     void start_ota_check(bool manual);
     void save_ota_preferences();
@@ -72,6 +75,8 @@ class MusicView : public brls::View {
     Model &model_;
     Player &player_;
     ota::Updater *ota_ = nullptr;
+    SwitchPerformance *performance_ = nullptr;
+    bool performance_mode_ = true;
     bool auto_ota_ = true;
     bool boot_confirmed_ = false;
     bool auto_ota_started_ = false;

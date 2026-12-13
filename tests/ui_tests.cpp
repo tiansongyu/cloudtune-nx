@@ -668,12 +668,12 @@ static void controller_checks(MusicView &v, Model &m, const std::string &assets)
     auto settings = fixture("settings", assets);
     ModelTestAccess::set(m, settings);
     MusicViewTestAccess::sync(v, settings);
-    MusicViewTestAccess::set_focus(v, 5);
+    MusicViewTestAccess::set_focus(v, 6);
     v.navigate(1);
     require(MusicViewTestAccess::region(v) == ui::Region::Playback,
             "Bottom settings must reach transport");
     v.navigate(-1);
-    require(MusicViewTestAccess::selected(v) == 5, "Transport up must restore selected setting");
+    require(MusicViewTestAccess::selected(v) == 6, "Transport up must restore selected setting");
     MusicViewTestAccess::tap(v, 1100, 622); // Volume is a native modal.
     brls::Application::popActivity(brls::TransitionAnimation::NONE);
     ModelTestAccess::set(m, root);

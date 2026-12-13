@@ -27,7 +27,16 @@ const NVGcolor kMint = nvgRGB(50, 215, 75);
 const NVGcolor kAmber = nvgRGB(255, 184, 77);
 
 constexpr const char *kLabels[] = {"发现", "排行榜", "搜索", "资料库", "正在播放", "队列", "账号", "设置"};
-enum SettingRow { AccountSetting, QualitySetting, ProxySetting, AirplaySetting, StopSetting, ExitSetting, SettingsCount };
+enum SettingRow {
+    AccountSetting,
+    QualitySetting,
+    ProxySetting,
+    AirplaySetting,
+    PerformanceSetting,
+    StopSetting,
+    ExitSetting,
+    SettingsCount
+};
 constexpr int kNavOrder[] = {0, 1, 2, 3, 4, 5, 7, 6};
 constexpr float kNavTop[] = {131, 179, 227, 299, 347, 395, 473, 525};
 constexpr float kFullTurn = 6.2831853f, kVinylPeriodSeconds = 20.f;
@@ -166,15 +175,19 @@ class MusicDialog : public brls::Dialog {
 };
 } // namespace
 
-MusicView::MusicView(Model &m, Player &p, ota::Updater *updater) : model_(m), player_(p), ota_(updater) {
+MusicView::MusicView(Model &m, Player &p, ota::Updater *updater, SwitchPerformance *performance)
+    : model_(m), player_(p), ota_(updater), performance_(performance) {
     setFocusable(true); setHideHighlight(true); setHideClickAnimation(true);
     try {
         if (const auto raw = storage::read_file(model_.directory() + "/ui.json"); !raw.empty()) {
             const auto prefs = Json::parse(raw);
             reduced_motion_ = prefs.value("reduced_motion", false);
             safe_scale_ = std::clamp(prefs.value("safe_scale", 1.f), .9f, 1.f);
+            performance_mode_ = prefs.value("performance_mode", true);
         }
     } catch (...) {}
+    if (performance_)
+        performance_mode_ = performance_->enabled();
     if (ota_) {
         try {
             if (const auto raw = storage::read_file(model_.directory() + "/ota_config.json"); !raw.empty()) {
@@ -464,7 +477,9 @@ void MusicView::confirm_exit() {
 void MusicView::save_preferences() {
     try {
         storage::write_file(model_.directory() + "/ui.json",
-            Json{{"reduced_motion", reduced_motion_}, {"safe_scale", safe_scale_}}.dump(2));
+            Json{{"reduced_motion", reduced_motion_},
+                 {"safe_scale", safe_scale_},
+                 {"performance_mode", performance_mode_}}.dump(2));
         model_.report("界面偏好已保存");
     } catch (...) { model_.report("界面偏好保存失败，本次仍然生效"); }
 }
@@ -639,6 +654,7 @@ void MusicView::activate() {
             brls::Application::getImeManager()->openForText([this](std::string px) { model_.set_proxy(px); },
                                                             "HTTP / SOCKS5 代理", "留空使用直连", 200, s.proxy);
         else if (selection_ == AirplaySetting) airplay_tools();
+        else if (selection_ == PerformanceSetting) performance_tools();
         else if (selection_ == StopSetting)
             options("播放控制", {"取消", "停止播放并清空当前音频"}, [this](int i) { if (i == 1) player_.command(NcmCommand_Stop); });
         else if (selection_ == ExitSetting) confirm_exit();
@@ -680,6 +696,28 @@ void MusicView::airplay_tools() {
         });
     }
     d->addButton("返回", [] {}); d->open();
+}
+void MusicView::performance_tools() {
+    const std::string desc = performance_
+        ? performance_->detail_text()
+        : (std::string("Switch 启动性能提升模式\n偏好设置：") +
+           (performance_mode_ ? "已开启（默认）" : "已关闭") +
+           "\n在 Nintendo Switch 完整应用模式下启动时，将自动开启 CPU 加速与 WLAN 优先。");
+    auto *d = new MusicDialog(desc, reduced_motion_);
+    const bool next = !performance_mode_;
+    d->addButton(next ? "开启性能模式" : "关闭性能模式", [this, next] {
+        performance_mode_ = next;
+        if (performance_)
+            performance_->set_enabled(next);
+        save_preferences();
+        if (performance_)
+            model_.report(performance_->toggle_feedback());
+        else
+            model_.report(next ? "性能提升模式已开启（将在 Switch 完整应用模式生效）"
+                               : "性能提升模式已关闭，已恢复标准功耗");
+    });
+    d->addButton("返回", [] {});
+    d->open();
 }
 void MusicView::action_x() {
     auto s = model_.snapshot();
@@ -1349,14 +1387,19 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
         if (!ost.message.empty()) ota_line += " · " + ost.message;
         text(v, 344, 62, 13, kSubtle, ota_line, 676);
     }
-    static constexpr const char *kNames[SettingsCount] = {"账号管理", "播放音质", "网络代理", "AirPlay 1 接收", "停止播放", "退出应用"};
+    static constexpr const char *kNames[SettingsCount] = {
+        "账号管理", "播放音质", "网络代理", "AirPlay 1 接收", "性能提升模式", "停止播放", "退出应用"};
     std::string tool = airplay_state(airplay_);
     if (const auto nm = status_text(airplay_.name); !nm.empty()) tool += " · " + nm;
+    const std::string perf_desc = performance_
+        ? performance_->summary_text()
+        : (performance_mode_ ? "已开启 · 桌面预览（Switch 完整应用模式自动加速）" : "已关闭 · 标准功耗");
     const std::string desc[SettingsCount] = {
         s.nickname + " · 已保存 " + std::to_string(s.accounts.size()) + " 个账号",
-        quality_name(s.quality), s.proxy.empty() ? "直连" : s.proxy, tool,
+        quality_name(s.quality), s.proxy.empty() ? "直连" : s.proxy, tool, perf_desc,
         player_.background() ? "独立后台服务运行中" : player_.waiting_for_background() ? "后台连接中" : "前台音频引擎",
         player_.background() ? "退出后后台音乐继续播放" : player_.waiting_for_background() ? "后台尚未就绪" : "退出后前台播放将停止"};
+    const auto perf_state = performance_ ? performance_->state() : PerformanceState{};
     for (int i = 0; i < SettingsCount; ++i) {
         const auto r = ui::setting(i);
         const bool foc = region_ == ui::Region::Content && selection_ == i;
@@ -1364,10 +1407,15 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
         const bool active_airplay = i == AirplaySetting && airplay_.version == NCM_AIRPLAY_VERSION &&
                                     (airplay_.state == NcmAirplay_Ready || airplay_.state == NcmAirplay_Connected ||
                                      airplay_.state == NcmAirplay_Playing);
-        if (active_airplay) circle(v, 266, r.y + 33, 4.f, kMint);
-        text(v, active_airplay ? 278.f : 270.f, r.y + 39, 17, kWhite, kNames[i], 250);
-        text(v, 548, r.y + 39, 15, i == ExitSetting && foc ? kSelText : kMuted, desc[i], 630);
-        text(v, 1204, r.y + 40, 22, kSubtle, "›", 20);
+        const bool active_perf = i == PerformanceSetting && performance_ && perf_state.any_boost_active();
+        const bool restricted_perf = i == PerformanceSetting && performance_ && perf_state.is_switch &&
+                                     !perf_state.application_mode;
+        const bool show_dot = active_airplay || active_perf || restricted_perf;
+        if (show_dot)
+            circle(v, 266, r.y + 28, 4.f, restricted_perf ? kAmber : kMint);
+        text(v, show_dot ? 278.f : 270.f, r.y + 34, 17, kWhite, kNames[i], 250);
+        text(v, 548, r.y + 34, 15, i == ExitSetting && foc ? kSelText : kMuted, desc[i], 630);
+        text(v, 1204, r.y + 35, 22, kSubtle, "›", 20);
         if (foc) focus_ring(v, r, 12);
     }
 }

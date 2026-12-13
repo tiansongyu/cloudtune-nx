@@ -2,6 +2,17 @@
 
 All notable changes to **CloudTune NX** are documented in this file.
 
+## [0.3.5] - 2026-12-13
+
+### Added
+- **Switch 启动性能提升模式（默认开启）**：新增 `SwitchPerformance` 子系统（[include/netease/performance.hpp](include/netease/performance.hpp)、[src/performance.cpp](src/performance.cpp)），在冷启动最早期即读取 `ui.json` 偏好并自动激活：
+  - **完整应用模式检测**：通过 `appletGetAppletType()` 区分完整应用模式（Forwarder / 长按 `R` 启动，完整内存 + 12 路 BSD 网络会话）与相册受限模式；受限模式下安全跳过特权调用并给出明确提示。
+  - **CPU Boost 加速 (`1785 MHz`)**：在完整应用模式下调用官方 `appletSetCpuBoostMode(ApmCpuBoostMode_FastLoad)` 加速字体解析、TLS 握手、API 解密、封面解码与 OTA 校验。
+  - **WLAN 优先调度**：调用 `appletSetWirelessPriorityMode(AppletWirelessPriorityMode_OptimizedForWlan)` 降低 Wi-Fi / 蓝牙天线竞争抖动，优化在线流媒体、AirPlay 1 与 OTA 传输稳定性。
+  - **全生命周期自动功耗保护**：订阅 Borealis 焦点事件与退出/RAII 析构钩子，按 HOME 切出、休眠或退出应用时立即回落 `ApmCpuBoostMode_Normal` 与 `AppletWirelessPriorityMode_Default`，返回前台自动恢复加速；单接口受固件或环境限制时自动独立降级而不阻塞其余能力。
+- **设置页「性能提升模式」入口与实时状态**：在设置页新增独立卡片与状态指示灯（激活为翡翠绿、相册受限为琥珀黄），支持实时开关并持久化至 `ui.json`（`"performance_mode"`，默认 `true`），并写入 `app-startup.log` 诊断轨迹。
+- **性能子系统单元测试 (`switch-performance`)**：新增 [tests/performance_tests.cpp](tests/performance_tests.cpp)，覆盖偏好默认开启/容错、完整应用模式生命周期、焦点切换保护、相册受限模式拦截、部分接口降级与 RAII 清理，并同步扩展 7 项设置布局边界测试。
+
 ## [0.3.4] - 2026-12-13
 
 ### Added

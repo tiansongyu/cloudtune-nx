@@ -13,7 +13,7 @@ int main() try {
                             Rect{0, 0, 2560, 1080}}) {
         for (float safe : {1.f, .95f, .9f}) {
             const auto viewport = Viewport::fit(dimensions.w, dimensions.h, safe);
-            for (auto target : {card(3, 292), row(0, 292), row(list_rows(292) - 1, 292), setting(5),
+            for (auto target : {card(3, 292), row(0, 292), row(list_rows(292) - 1, 292), setting(6),
                                 account(2), transport(5, false)}) {
                 const float px = viewport.x + (target.x + target.w / 2) * viewport.scale;
                 const float py = viewport.y + (target.y + target.h / 2) * viewport.scale;
@@ -38,7 +38,10 @@ int main() try {
     m = move(0, 0, 0, 4, 1, 1);
     require(m.index == 0 && m.scroll == 0, "Empty content must not create negative focus");
     require(card(0, 292).y + card(0, 292).h + 7 < MiniTop, "Card focus must clear the mini player");
-    require(setting(5).y + setting(5).h + 7 < MiniTop,
+    for (int i = 0; i < 6; ++i)
+        require(setting(i).y + setting(i).h < setting(i + 1).y,
+                "Settings rows must have a clean gap without overlapping");
+    require(setting(6).y + setting(6).h + 7 < MiniTop,
             "Last settings focus must clear the mini player");
     for (const float top : {210.f, 270.f, 292.f}) {
         const int count = list_rows(top);
