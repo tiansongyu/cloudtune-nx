@@ -41,8 +41,9 @@ static void run_unit_tests() {
     require(!is_allowed_artifact_path("config/netease-switch/accounts.json"), "reject user credentials path");
 
     // 3. URL enforcement & default migration
-    require(is_allowed_url(kDefaultManifestUrl, false), "allow default GitHub Releases url");
-    require(is_allowed_url("https://github.com/tiansongyu/cloudtune-nx/releases/download/v0.3.4/CloudTune.nro", false),
+    require(is_allowed_url(kDefaultManifestUrl, false), "allow default Aliyun OTA url");
+    require(is_allowed_url(kFallbackManifestUrl, false), "allow fallback GitHub Releases url");
+    require(is_allowed_url("https://github.com/tiansongyu/cloudtune-nx/releases/download/v0.3.6/CloudTune.nro", false),
             "allow GitHub release asset url");
     require(is_allowed_url("https://8.138.199.108/cloudtune-ota/latest.json", false), "allow https");
     require(!is_allowed_url("http://8.138.199.108/cloudtune-ota/latest.json", false), "reject http in prod");
@@ -51,8 +52,8 @@ static void run_unit_tests() {
     require(is_allowed_url("http://127.0.0.1:8080/latest.json", true), "allow loopback in tests");
     require(!is_allowed_url("http://8.138.199.108/latest.json", true), "reject non-loopback http even in test");
     require(normalize_manifest_url("") == kDefaultManifestUrl, "empty normalizes to default");
-    require(normalize_manifest_url(kLegacyAliyunManifestUrl) == kDefaultManifestUrl,
-            "legacy aliyun url migrates to GitHub Releases");
+    require(normalize_manifest_url(kFallbackManifestUrl) == kDefaultManifestUrl,
+            "GitHub default url migrates back to fast Aliyun primary");
     require(normalize_manifest_url("https://mirror.example.com/latest.json") == "https://mirror.example.com/latest.json",
             "custom https url preserved");
 
@@ -122,7 +123,7 @@ int main(int argc, char **argv) try {
     };
 
     if (cmd == "--apply") {
-        // --apply <sd_root> <state_dir> <manifest_url> <cur_ver> <cur_build> <manual:0|1>
+        // --apply <sd_root> <state_dir> <manifest_url> <cur_ver> <cur_build> <manual:0|1> [fallback_url]
         Config cfg;
         cfg.sd_root = arg(2);
         cfg.state_dir = arg(3);
@@ -131,6 +132,8 @@ int main(int argc, char **argv) try {
         cfg.current_build = std::stoi(arg(6));
         cfg.allow_insecure_http_for_tests = cfg.manifest_url.rfind("http://127.0.0.1", 0) == 0;
         const bool manual = arg(7) == "1";
+        if (argc > 8)
+            cfg.fallback_manifest_url = argv[8];
         Updater up(cfg);
         auto st = up.check_and_apply(manual);
         std::cout << "phase=" << phase_name(st.phase)

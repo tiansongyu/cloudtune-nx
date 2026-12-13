@@ -10,9 +10,10 @@
 namespace netease::ota {
 
 inline constexpr const char *kDefaultManifestUrl =
-    "https://github.com/tiansongyu/cloudtune-nx/releases/latest/download/latest.json";
-inline constexpr const char *kLegacyAliyunManifestUrl =
     "https://8.138.199.108/cloudtune-ota/latest.json";
+inline constexpr const char *kFallbackManifestUrl =
+    "https://github.com/tiansongyu/cloudtune-nx/releases/latest/download/latest.json";
+inline constexpr const char *kGithubManifestUrl = kFallbackManifestUrl;
 inline constexpr const char *kForwarderTargetNro = "sdmc:/switch/CloudTune/CloudTune.nro";
 inline constexpr uint64_t kMaxArtifactBytes = 128ULL * 1024 * 1024;
 inline constexpr uint64_t kMaxManifestBytes = 512ULL * 1024;
@@ -87,6 +88,7 @@ struct Status {
 
 struct Config {
     std::string manifest_url = kDefaultManifestUrl;
+    std::string fallback_manifest_url; // empty = auto GitHub Releases fallback when manifest_url == kDefaultManifestUrl
     std::string sd_root;      // e.g. "sdmc:" on Switch or root dir on host
     std::string state_dir;    // e.g. "sdmc:/config/netease-switch"
     std::string ca_bundle;    // optional explicit CA bundle path

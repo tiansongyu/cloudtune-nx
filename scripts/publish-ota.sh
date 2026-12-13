@@ -8,7 +8,7 @@ set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-target="${OTA_TARGET:-github}"
+target="${OTA_TARGET:-both}"
 gh_repo="${OTA_GITHUB_REPO:-tiansongyu/cloudtune-nx}"
 gh_tag=""
 ssh_host="${OTA_SSH_HOST:-aliyun}"

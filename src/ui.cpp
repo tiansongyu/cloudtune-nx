@@ -195,7 +195,7 @@ MusicView::MusicView(Model &m, Player &p, ota::Updater *updater, SwitchPerforman
                 auto_ota_ = ota_prefs.value("auto_ota", true);
                 const auto saved_url = ota_prefs.value("manifest_url", std::string());
                 ota_url_ = ota::normalize_manifest_url(saved_url);
-                if (saved_url == ota::kLegacyAliyunManifestUrl)
+                if (saved_url == ota::kFallbackManifestUrl)
                     save_ota_preferences();
             }
         } catch (...) {}
@@ -368,10 +368,14 @@ void MusicView::ota_tools() {
         st = ota_status_;
     }
     st.has_rollback_backup = ota_->has_rollback_backup();
+    const std::string source_label =
+        (ota_url_ == ota::kDefaultManifestUrl)
+            ? std::string("阿里云 HTTPS（主）· GitHub Releases（备）")
+            : ota_url_;
     std::string desc = "CloudTune NX 软件更新\n当前版本：v" CLOUDTUNE_VERSION " (b" +
                        std::to_string(st.current_build > 0 ? st.current_build : 1) + ")\n自动更新：" +
                        (auto_ota_ ? "已开启（启动时自动静默更新）" : "已关闭") +
-                       "\n更新源：" + ota_url_;
+                       "\n更新源：" + source_label;
     if (!st.message.empty()) desc += "\n状态：" + st.message;
     auto *d = new MusicDialog(desc, reduced_motion_);
     d->addButton("立即检查并更新", [this] { start_ota_check(true); });

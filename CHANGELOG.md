@@ -2,6 +2,13 @@
 
 All notable changes to **CloudTune NX** are documented in this file.
 
+## [0.3.6] - 2026-12-13
+
+### Changed
+- **OTA 默认主源切回阿里云高速 HTTPS，并内置 GitHub Releases 自动回退**：将默认更新源设为 `https://8.138.199.108/cloudtune-ota/latest.json` 以解决国内直连 GitHub 超时或缓慢的问题；若主源不可达则自动回退至 GitHub Releases（`https://github.com/tiansongyu/cloudtune-nx/releases/latest/download/latest.json`）。曾写入 GitHub 默认地址的配置会自动迁移回主源，用户自定义镜像源保持不变。
+- **双源同步发布成为默认策略**：[scripts/publish-ota.sh](scripts/publish-ota.sh) 默认 `--target both`，每次发布自动同时原子发布阿里云 OTA 加速源与 GitHub Releases 公开归档。
+- **OTA 错误诊断增强**：在清单拉取阶段接入 `CURLOPT_ERRORBUFFER` 并将主源失败与自动回退轨迹写入 `sdmc:/config/netease-switch/ota.log`。
+
 ## [0.3.5] - 2026-12-13
 
 ### Added

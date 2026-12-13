@@ -249,7 +249,32 @@ def main():
             assert "/cdn/v0.3.4/latest.json" in srv.requests
             assert "/cdn/v0.3.4/CloudTune.nro" in srv.requests
 
-            print("All 8 end-to-end OTA scenarios passed")
+            # Scenario 9: Primary manifest fails (404) -> automatic fallback manifest succeeds.
+            nro_v5 = make_nro(b"v0.3.6-fallback-app")
+            srv.files["/fallback/CloudTune.nro"] = nro_v5
+            fb_manifest = {
+                "schema_version": 1,
+                "channel": "stable",
+                "version": "0.3.6",
+                "build": 1,
+                "min_version": "0.1.0",
+                "artifacts": [
+                    {"id": "app", "path": "switch/CloudTune/CloudTune.nro",
+                     "url": srv.url("/fallback/CloudTune.nro"),
+                     "sha256": sha256(nro_v5), "bytes": len(nro_v5), "relaunch": True},
+                ],
+            }
+            srv.files["/fallback/latest.json"] = json.dumps(fb_manifest).encode()
+            srv.requests.clear()
+            r_fb = run_cli(binary, "--apply", str(sd), str(state),
+                           srv.url("/missing/primary/latest.json"), "0.3.5", "1", "0",
+                           srv.url("/fallback/latest.json"))
+            assert r_fb.returncode == 0 and "phase=ready_to_relaunch" in r_fb.stdout, r_fb.stdout + r_fb.stderr
+            assert (sd / "switch/CloudTune/CloudTune.nro").read_bytes() == nro_v5
+            assert "/missing/primary/latest.json" in srv.requests
+            assert "/fallback/latest.json" in srv.requests
+
+            print("All 9 end-to-end OTA scenarios passed")
     finally:
         srv.close()
 

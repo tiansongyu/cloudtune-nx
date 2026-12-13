@@ -123,6 +123,8 @@ bool http_get_text(const Config &cfg, const std::string &ca_bundle, const std::s
                      });
     curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &ctx);
 
+    char errbuf[CURL_ERROR_SIZE]{};
+    curl_easy_setopt(curl.get(), CURLOPT_ERRORBUFFER, errbuf);
     const CURLcode rc = curl_easy_perform(curl.get());
     if (cancel && cancel->load()) {
         err = "更新检查已取消";
@@ -133,7 +135,8 @@ bool http_get_text(const Config &cfg, const std::string &ca_bundle, const std::s
         return false;
     }
     if (rc != CURLE_OK) {
-        err = std::string("获取更新清单失败：") + curl_easy_strerror(rc);
+        const std::string detail = errbuf[0] ? std::string(errbuf) : std::string(curl_easy_strerror(rc));
+        err = "获取更新清单失败：" + detail;
         return false;
     }
     return true;
@@ -470,7 +473,7 @@ bool Version::operator<(const Version &o) const {
 }
 
 std::string normalize_manifest_url(const std::string &url) {
-    if (url.empty() || url == kLegacyAliyunManifestUrl)
+    if (url.empty() || url == kFallbackManifestUrl)
         return std::string(kDefaultManifestUrl);
     return url;
 }
@@ -1017,12 +1020,35 @@ Status Updater::check_and_apply(bool manual, ProgressCallback cb, const std::ato
 
     const std::string ca_bundle = resolve_ca_bundle();
     std::string body, err;
+    const std::string fallback_url =
+        !cfg.fallback_manifest_url.empty()
+            ? cfg.fallback_manifest_url
+            : (!cfg.allow_insecure_http_for_tests && cfg.manifest_url == kDefaultManifestUrl
+                   ? std::string(kFallbackManifestUrl)
+                   : std::string());
     if (!http_get_text(cfg, ca_bundle, cfg.manifest_url, body, err, cancel)) {
-        st.phase = Phase::Error;
-        st.error = err;
-        st.message = err;
-        emit(st, cb);
-        return st;
+        ota_log(cfg.state_dir, "manifest primary failed (" + cfg.manifest_url + "): " + err);
+        const bool cancelled = cancel && cancel->load();
+        if (!cancelled && !fallback_url.empty() && fallback_url != cfg.manifest_url) {
+            body.clear();
+            std::string fallback_err;
+            ota_log(cfg.state_dir, "manifest fallback -> " + fallback_url);
+            if (!http_get_text(cfg, ca_bundle, fallback_url, body, fallback_err, cancel)) {
+                ota_log(cfg.state_dir, "manifest fallback failed: " + fallback_err);
+                st.phase = Phase::Error;
+                st.error = err;
+                st.message = err;
+                emit(st, cb);
+                return st;
+            }
+            err.clear();
+        } else {
+            st.phase = Phase::Error;
+            st.error = err;
+            st.message = err;
+            emit(st, cb);
+            return st;
+        }
     }
 
     Manifest manifest;
