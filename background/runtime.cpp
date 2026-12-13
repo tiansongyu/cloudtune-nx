@@ -15,16 +15,15 @@
 
 namespace netease::playback {
 namespace {
-template <size_t N> void text(char (&target)[N], std::string_view value) {
-    size_t length = std::min(value.size(), N - 1);
-    while (length && length < value.size() &&
-           (static_cast<unsigned char>(value[length]) & 0xc0) == 0x80) --length;
-    std::memcpy(target, value.data(), length); target[length] = 0;
+template <size_t N> void text(char (&dst)[N], std::string_view v) {
+    size_t len = std::min(v.size(), N - 1);
+    while (len && len < v.size() && (static_cast<unsigned char>(v[len]) & 0xc0) == 0x80) --len;
+    std::memcpy(dst, v.data(), len); dst[len] = 0;
 }
-}
+} // namespace
 
 struct Runtime::Impl {
-    explicit Impl(EngineConfig config) : config(std::move(config)), engine(this->config) {}
+    explicit Impl(EngineConfig cfg) : config(std::move(cfg)), engine(config) {}
     EngineConfig config;
     Engine engine;
     mutable std::mutex control;
@@ -41,39 +40,33 @@ struct Runtime::Impl {
     }
     void configure() {
         preferences = Json::object();
-        const auto bytes = storage::read_file(config.directory + "/airplay.json");
-        if (!bytes.empty()) {
+        if (const auto bytes = storage::read_file(config.directory + "/airplay.json"); !bytes.empty()) {
             preferences = Json::parse(bytes, nullptr, false);
-            if (!preferences.is_object())
-                throw std::runtime_error("Invalid airplay.json");
+            if (!preferences.is_object()) throw std::runtime_error("Invalid airplay.json");
         }
         enabled = preferences.value("enabled", true);
-        std::string identity = preferences.value("device_id", "");
-        bool valid = identity.size() == 12;
-        for (char c : identity)
-            valid = valid && ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
-                              (c >= 'A' && c <= 'F'));
+        std::string id = preferences.value("device_id", "");
+        bool valid = id.size() == 12 && std::all_of(id.begin(), id.end(), [](unsigned char c) {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        });
         if (!valid) {
-            std::random_device random;
-            for (auto& byte : airplay.device_id) byte = static_cast<uint8_t>(random());
+            std::random_device rd;
+            for (auto &b : airplay.device_id) b = static_cast<uint8_t>(rd());
             airplay.device_id[0] = (airplay.device_id[0] | 2) & 0xfe;
-            char value[13];
-            for (size_t i = 0; i < 6; ++i)
-                std::snprintf(value + i * 2, 3, "%02X", airplay.device_id[i]);
-            identity = value;
-            preferences["device_id"] = identity;
+            char hex[13];
+            for (size_t i = 0; i < 6; ++i) std::snprintf(hex + i * 2, 3, "%02X", airplay.device_id[i]);
+            id = hex;
+            preferences["device_id"] = id;
         }
         for (size_t i = 0; i < 6; ++i)
-            airplay.device_id[i] = static_cast<uint8_t>(std::stoul(identity.substr(i * 2, 2), nullptr, 16));
+            airplay.device_id[i] = static_cast<uint8_t>(std::stoul(id.substr(i * 2, 2), nullptr, 16));
         airplay.name = preferences.value("name", std::string("CloudTune NX"));
-        if (airplay.name.empty() || airplay.name.size() > 40 ||
-            airplay.name.find_first_of("\r\n") != std::string::npos)
+        if (airplay.name.empty() || airplay.name.size() > 40 || airplay.name.find_first_of("\r\n") != std::string::npos)
             throw std::runtime_error("Invalid AirPlay device name");
         const auto port = preferences.value("port", Json(5000));
         if (!port.is_number_integer() || port < 1024 || port > 65535)
             throw std::runtime_error("Invalid AirPlay port");
         airplay.port = port.get<uint16_t>();
-        // Useful for isolated loopback tests and hosts with several interfaces.
         airplay.address = preferences.value("address", std::string{});
         airplay.advertise = preferences.value("advertise", true);
         airplay.diagnostic_path = config.directory + "/airplay.log";
@@ -81,26 +74,21 @@ struct Runtime::Impl {
     void makeReceiver() {
         if (config.can_start_work && !config.can_start_work())
             throw std::runtime_error("System resources low; retry AirPlay later");
-        cloudtune::airplay::Callbacks callbacks;
-        callbacks.can_start_work = config.can_start_work;
-        callbacks.begin = [this](uint32_t rate) {
-            const bool allowed = accepting.load();
-            const bool resources = !config.can_start_work || config.can_start_work();
-            cloudtune::airplay::diagnostic(airplay.diagnostic_path, "record-admission", allowed,
-                                           resources);
-            return allowed && resources && engine.begin_external(rate);
+        cloudtune::airplay::Callbacks cb;
+        cb.can_start_work = config.can_start_work;
+        cb.begin = [this](uint32_t rate) {
+            const bool allowed = accepting.load(), ok = !config.can_start_work || config.can_start_work();
+            cloudtune::airplay::diagnostic(airplay.diagnostic_path, "record-admission", allowed, ok);
+            return allowed && ok && engine.begin_external(rate);
         };
-        callbacks.audio = [this](const int16_t* pcm, size_t frames) {
-            return accepting.load() && engine.write_external(pcm, frames);
+        cb.audio = [this](const int16_t *pcm, size_t n) { return accepting.load() && engine.write_external(pcm, n); };
+        cb.end = [this] { engine.end_external(); };
+        cb.flush = [this] { engine.flush_external(); };
+        cb.volume = [this](float db) {
+            engine.external_volume(db <= -144 || !std::isfinite(db) ? 0u
+                : static_cast<uint32_t>(1000.0 * std::pow(10.0, std::clamp(db, -30.f, 0.f) / 20.0)));
         };
-        callbacks.end = [this] { engine.end_external(); };
-        callbacks.flush = [this] { engine.flush_external(); };
-        callbacks.volume = [this](float db) {
-            const auto gain = db <= -144 || !std::isfinite(db) ? 0u :
-                static_cast<uint32_t>(1000.0 * std::pow(10.0, std::clamp(db, -30.f, 0.f) / 20.0));
-            engine.external_volume(gain);
-        };
-        receiver = std::make_unique<cloudtune::airplay::Receiver>(airplay, std::move(callbacks));
+        receiver = std::make_unique<cloudtune::airplay::Receiver>(airplay, std::move(cb));
     }
 };
 
@@ -113,18 +101,10 @@ bool Runtime::start() {
     impl_->running = true;
     try {
         impl_->settingsError[0] = 0;
-        impl_->configure();
-        impl_->save();
+        impl_->configure(); impl_->save();
         impl_->accepting = impl_->enabled;
-        if (impl_->enabled) {
-            impl_->makeReceiver();
-            impl_->receiver->start();
-        }
-    } catch (const std::exception& error) {
-        impl_->accepting = false;
-        text(impl_->settingsError, error.what());
-    }
-    // An unavailable LAN/port never prevents NetEase playback.
+        if (impl_->enabled) { impl_->makeReceiver(); impl_->receiver->start(); }
+    } catch (const std::exception &e) { impl_->accepting = false; text(impl_->settingsError, e.what()); }
     return true;
 }
 void Runtime::stop() {
@@ -135,76 +115,56 @@ void Runtime::stop() {
     impl_->engine.stop();
     impl_->running = false;
 }
-bool Runtime::command(NcmCommand command, uint32_t argument) {
+bool Runtime::command(NcmCommand cmd, uint32_t arg) {
     std::lock_guard<std::mutex> lock(impl_->control);
     if (!impl_->running) return false;
-    if (command == NcmCommand_LoadQueue || command == NcmCommand_Next ||
-        command == NcmCommand_Previous || command == NcmCommand_Stop) {
+    if (cmd == NcmCommand_LoadQueue || cmd == NcmCommand_Next || cmd == NcmCommand_Previous || cmd == NcmCommand_Stop) {
         impl_->accepting = false;
         const bool disconnected = !impl_->receiver || impl_->receiver->disconnect();
-        if (!disconnected) {
-            impl_->accepting = impl_->enabled;
-            return false;
-        }
-        const bool queued = impl_->engine.command(command, argument);
+        const bool ok = disconnected && impl_->engine.command(cmd, arg);
         impl_->accepting = impl_->enabled;
-        return queued;
+        return ok;
     }
-    return impl_->engine.command(command, argument);
+    return impl_->engine.command(cmd, arg);
 }
 NcmPlaybackStatus Runtime::status() const {
     std::lock_guard<std::mutex> lock(impl_->control);
-    auto status = impl_->engine.status();
+    auto st = impl_->engine.status();
     if (impl_->receiver && impl_->engine.external_active()) {
-        const auto receiver = impl_->receiver->status();
-        text(status.title, receiver.title[0] ? receiver.title : "AirPlay 1");
-        text(status.artist, receiver.artist[0] ? receiver.artist : receiver.name);
+        const auto rx = impl_->receiver->status();
+        text(st.title, rx.title[0] ? rx.title : "AirPlay 1");
+        text(st.artist, rx.artist[0] ? rx.artist : rx.name);
     }
-    return status;
+    return st;
 }
 NcmAirplayStatus Runtime::airplay_status() const {
     std::lock_guard<std::mutex> lock(impl_->control);
-    NcmAirplayStatus status{};
-    status.version = NCM_AIRPLAY_VERSION;
-    status.enabled = impl_->enabled;
-    status.state = impl_->enabled ? NcmAirplay_Starting : NcmAirplay_Disabled;
-    status.port = impl_->airplay.port;
-    text(status.name, impl_->airplay.name);
-    if (impl_->receiver) status = impl_->receiver->status();
-    status.enabled = impl_->enabled;
-    if (!impl_->enabled) status.state = NcmAirplay_Disabled;
+    NcmAirplayStatus st{};
+    st.version = NCM_AIRPLAY_VERSION; st.port = impl_->airplay.port;
+    st.state = impl_->enabled ? NcmAirplay_Starting : NcmAirplay_Disabled;
+    text(st.name, impl_->airplay.name);
+    if (impl_->receiver) st = impl_->receiver->status();
+    st.enabled = impl_->enabled;
+    if (!impl_->enabled) st.state = NcmAirplay_Disabled;
     const auto audio = impl_->engine.status();
-    if (status.state == NcmAirplay_Playing && audio.track_id == 0 &&
-        audio.state == NcmPlayback_Error) {
-        status.state = NcmAirplay_Error;
-        status.error_code = audio.error_code;
-        text(status.message, audio.message);
+    if (st.state == NcmAirplay_Playing && !audio.track_id && audio.state == NcmPlayback_Error) {
+        st.state = NcmAirplay_Error; st.error_code = audio.error_code; text(st.message, audio.message);
     }
     if (impl_->settingsError[0]) {
-        status.state = NcmAirplay_Error;
-        status.error_code = 1;
-        text(status.message, impl_->settingsError);
+        st.state = NcmAirplay_Error; st.error_code = 1; text(st.message, impl_->settingsError);
     }
-    return status;
+    return st;
 }
 bool Runtime::set_airplay_enabled(bool enabled) {
     std::lock_guard<std::mutex> lock(impl_->control);
     if (!impl_->running) return false;
-    const bool previous = impl_->enabled;
-    const auto previousPreferences = impl_->preferences;
+    const bool prev = impl_->enabled;
+    const auto prevPrefs = impl_->preferences;
     try {
-        if (!impl_->receiver) {
-            impl_->configure();
-            if (enabled)
-                impl_->makeReceiver();
-        }
-        impl_->enabled = enabled;
-        impl_->save();
-        impl_->settingsError[0] = 0;
-    } catch (const std::exception& error) {
-        impl_->enabled = previous;
-        impl_->preferences = previousPreferences;
-        text(impl_->settingsError, error.what());
+        if (!impl_->receiver) { impl_->configure(); if (enabled) impl_->makeReceiver(); }
+        impl_->enabled = enabled; impl_->save(); impl_->settingsError[0] = 0;
+    } catch (const std::exception &e) {
+        impl_->enabled = prev; impl_->preferences = prevPrefs; text(impl_->settingsError, e.what());
         return false;
     }
     impl_->accepting = enabled;
@@ -216,18 +176,16 @@ bool Runtime::set_airplay_enabled(bool enabled) {
         }
         return impl_->receiver->start();
     }
-    if (impl_->receiver)
-        impl_->receiver->stop();
+    if (impl_->receiver) impl_->receiver->stop();
     impl_->receiver.reset();
-    if (impl_->config.release_unused_memory)
-        impl_->config.release_unused_memory();
+    if (impl_->config.release_unused_memory) impl_->config.release_unused_memory();
     return true;
 }
 bool Runtime::disconnect_airplay() {
     std::lock_guard<std::mutex> lock(impl_->control);
     impl_->accepting = false;
-    const bool disconnected = !impl_->receiver || impl_->receiver->disconnect();
+    const bool ok = !impl_->receiver || impl_->receiver->disconnect();
     impl_->accepting = impl_->enabled;
-    return disconnected;
+    return ok;
 }
-}
+} // namespace netease::playback
