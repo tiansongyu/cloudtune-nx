@@ -16,7 +16,7 @@
 | **后台服务** | `atmosphere/contents/42000000004E434D/exefs.nsp` | 独立音频引擎与 AirPlay 1 接收，退出主应用或进入游戏后不中断播放 |
 | **游戏覆盖层** | `switch/.overlays/CloudTune.ovl` | Tesla / Ultrahand 快捷面板，游戏内查看播放状态、切歌、调音、切换循环 |
 | **性能提升模式** | 默认开启（设置页可开关） | 完整应用模式自动启用 CPU 1785 MHz 加速 + WLAN 优先；切回 HOME 或退出自动回落标准功耗 |
-| **自动 OTA** | `config/netease-switch/cacert.pem` | 阿里云 HTTPS 主源 + GitHub Releases 自动回退，SHA-256 校验与 `.bak` 事务回滚 |
+| **自动 OTA** | `config/netease-switch/cacert.pem` | 阿里云 HTTPS 自动静默更新，SHA-256 校验与 `.bak` 事务回滚 |
 
 | 播放器界面 | 发现界面 |
 | :---: | :---: |
@@ -57,7 +57,7 @@ bash scripts/build-frontend-nsp.sh --keys /path/to/prod.keys
 
 - **后台听歌**：打开主程序后底部显示绿点「后台服务运行中」，点播歌曲后可直接按 Home 切回桌面或启动游戏；游戏内通过 Tesla / Ultrahand 呼出 `CloudTune.ovl` 控制播放。
 - **AirPlay 1**：在「设置 → AirPlay 1 接收」开启后，同局域网 iPhone / Mac 可直接无线投送音频，无需登录网易云账号。
-- **自动 OTA**：启动后自动静默检查更新，默认优先使用阿里云高速 HTTPS 源，失败时自动回退至 GitHub Releases，并可在「设置 → 软件更新 · OTA」手动检查、更换源或一键回滚。
+- **自动 OTA**：启动后自动从阿里云 HTTPS 静默检查并增量更新，并可在「设置 → 软件更新 · OTA」手动检查、更换源或一键回滚。
 
 | 按键 | 功能 | 按键 | 功能 |
 | --- | --- | --- | --- |
@@ -80,7 +80,7 @@ bash scripts/build-frontend-nsp.sh --keys /path/to/prod.keys
 ./scripts/package.sh --release
 python3 scripts/verify-package.py dist/release
 
-# 双源原子发布（阿里云 OTA + GitHub Releases）
+# 双源原子发布（阿里云 OTA + GitHub Releases SD 合集包）
 bash scripts/publish-ota.sh
 ```
 

@@ -137,14 +137,25 @@ if forwarder_nsp.is_file():
     sums.append(f"{sha256(fwd_dst)}  {forwarder_nsp.name}")
 
 # Build a ready-to-extract Switch SD card ZIP containing the exact SD layout.
-sd_zip_name = f"CloudTuneNX-{release_id}-sd.zip"
+sd_zip_name = f"CloudTuneNX-{version}-sd.zip" if build_num == 1 else f"CloudTuneNX-{release_id}-sd.zip"
 sd_zip_path = rel_dir / sd_zip_name
 with zipfile.ZipFile(sd_zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+    seen_dirs = set()
     for aid, fname, sd_path, _, _, _, _ in copied:
+        parts = pathlib.PurePosixPath(sd_path).parts[:-1]
+        cur = ""
+        for part in parts:
+            cur = f"{cur}{part}/"
+            if cur not in seen_dirs:
+                seen_dirs.add(cur)
+                zf.writestr(cur, b"")
         zf.write(rel_dir / fname, arcname=sd_path)
 sd_zip_sha = sha256(sd_zip_path)
 sd_zip_size = sd_zip_path.stat().st_size
 sums.append(f"{sd_zip_sha}  {sd_zip_name}")
+(stage / "sd_zip_name.txt").write_text(sd_zip_name, encoding="utf-8")
+(stage / "sd_zip_size.txt").write_text(str(sd_zip_size), encoding="utf-8")
+(stage / "sd_zip_sha256.txt").write_text(sd_zip_sha, encoding="utf-8")
 
 (rel_dir / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
 
@@ -182,10 +193,6 @@ def build_manifest(artifact_prefix: str) -> dict:
         manifest["forwarder_nsp_url"] = f"{artifact_prefix}/{forwarder_nsp.name}"
     return manifest
 
-gh_prefix = f"https://github.com/{gh_repo}/releases/download/{gh_tag}"
-gh_manifest = build_manifest(gh_prefix)
-(stage / "github-latest.json").write_text(json.dumps(gh_manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-
 aliyun_prefix = f"{aliyun_base_url}/releases/{release_id}"
 aliyun_manifest = build_manifest(aliyun_prefix)
 (stage / "aliyun-latest.json").write_text(json.dumps(aliyun_manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -217,7 +224,7 @@ if forwarder_nsp.is_file():
     )
 else:
     fwd_block = (
-        f'<p class="note">GitHub Releases 主源：'
+        f'<p class="note">GitHub Releases 合集包：'
         f'<a href="https://github.com/{html.escape(gh_repo)}/releases/tag/{html.escape(gh_tag)}">'
         f'github.com/{html.escape(gh_repo)}/releases/tag/{html.escape(gh_tag)}</a></p>'
     )
@@ -329,7 +336,7 @@ index_html = f"""<!doctype html>
     <div class="step">
       <div class="step-num">03</div>
       <h3>自动静默 OTA 更新</h3>
-      <p>此后每次启动应用都会自动从 GitHub Releases 校验 SHA-256 并平滑升级，异常时自动回滚保护。</p>
+      <p>此后每次启动应用都会自动从阿里云 HTTPS OTA 校验 SHA-256 并平滑升级，异常时自动回滚保护。</p>
     </div>
   </section>
 
@@ -347,7 +354,7 @@ index_html = f"""<!doctype html>
     </table>
   </section>
 
-  <footer>CloudTune NX OTA · GitHub Releases Primary · HTTPS Verified</footer>
+  <footer>CloudTune NX OTA · Aliyun HTTPS · SHA-256 Verified</footer>
 </main>
 </body>
 </html>
@@ -359,8 +366,8 @@ PY
 if [[ "$dry_run" == "1" ]]; then
     echo "Dry run complete."
     if [[ "$target" == "github" || "$target" == "both" ]]; then
-        echo "--- GitHub Releases manifest (${gh_repo} @ ${gh_tag}) ---"
-        cat "$tmp_stage/github-latest.json"
+        echo "--- GitHub Release bundle (${gh_repo} @ ${gh_tag}) ---"
+        echo "  Asset: $(cat "$tmp_stage/sd_zip_name.txt") ($(cat "$tmp_stage/sd_zip_size.txt") B, sha256=$(cat "$tmp_stage/sd_zip_sha256.txt"))"
     fi
     if [[ "$target" == "aliyun" || "$target" == "both" ]]; then
         echo "--- Aliyun manifest (${base_url}) ---"
@@ -428,20 +435,9 @@ if [[ "$target" == "github" || "$target" == "both" ]]; then
     command -v gh >/dev/null 2>&1 || { echo "gh CLI is required for --target github" >&2; exit 1; }
     gh auth status >/dev/null 2>&1 || { echo "gh CLI is not authenticated" >&2; exit 1; }
 
-    gh_assets_dir="$tmp_stage/gh-assets"
-    mkdir -p "$gh_assets_dir"
-    cp "$tmp_stage/$release_id/CloudTune.nro" \
-       "$tmp_stage/$release_id/exefs.nsp" \
-       "$tmp_stage/$release_id/CloudTune.ovl" \
-       "$tmp_stage/$release_id/toolbox.json" \
-       "$tmp_stage/$release_id/cacert.pem" \
-       "$tmp_stage/$release_id/CloudTuneNX-${release_id}-sd.zip" \
-       "$tmp_stage/$release_id/SHA256SUMS" \
-       "$gh_assets_dir/"
-    if [[ -f "$tmp_stage/$release_id/$(basename "$forwarder_nsp")" ]]; then
-        cp "$tmp_stage/$release_id/$(basename "$forwarder_nsp")" "$gh_assets_dir/"
-    fi
-    cp "$tmp_stage/github-latest.json" "$tmp_stage/latest.json"
+    sd_zip_name="$(cat "$tmp_stage/sd_zip_name.txt")"
+    sd_zip_size="$(cat "$tmp_stage/sd_zip_size.txt")"
+    sd_zip_path="$tmp_stage/$release_id/$sd_zip_name"
 
     gh_title="CloudTune NX v${version}"
     if [[ "$build_num" != "1" ]]; then
@@ -454,21 +450,29 @@ if [[ "$target" == "github" || "$target" == "both" ]]; then
         gh_notes_args=(--notes "${notes:-CloudTune NX ${version} (build ${build_num})}")
     fi
 
-    echo "[2/4] Publishing GitHub Release ${gh_tag} on ${gh_repo}..."
+    echo "[2/4] Publishing GitHub Release ${gh_tag} on ${gh_repo} (bundle only: ${sd_zip_name})..."
     if gh release view "$gh_tag" --repo "$gh_repo" >/dev/null 2>&1; then
-        echo "  Release ${gh_tag} already exists; uploading binary assets before latest.json..."
-        gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$gh_assets_dir/"*
-        gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$tmp_stage/latest.json"
+        echo "  Release ${gh_tag} already exists; uploading ${sd_zip_name} and pruning extra assets..."
+        gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$sd_zip_path"
     else
-        echo "  Creating draft release ${gh_tag}, uploading assets, then publishing atomically..."
+        echo "  Creating draft release ${gh_tag}, uploading ${sd_zip_name}, then publishing atomically..."
         gh release create "$gh_tag" --repo "$gh_repo" --draft --title "$gh_title" "${gh_notes_args[@]}"
-        gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$gh_assets_dir/"*
-        gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$tmp_stage/latest.json"
+        gh release upload "$gh_tag" --repo "$gh_repo" --clobber "$sd_zip_path"
     fi
 
     # Publish/activate release atomically via GitHub REST API (works across all gh CLI versions).
     gh_rel_id="$(gh api "repos/${gh_repo}/releases?per_page=30" --jq ".[] | select(.tag_name == \"${gh_tag}\") | .id" | head -n 1)"
     [[ -n "$gh_rel_id" ]] || { echo "Failed to resolve GitHub release ID for ${gh_tag}" >&2; exit 1; }
+
+    # Ensure the release exposes ONLY the SD bundle archive.
+    while IFS=$'\t' read -r stale_id stale_name; do
+        [[ -n "$stale_id" ]] || continue
+        if [[ "$stale_name" != "$sd_zip_name" ]]; then
+            echo "  Pruning extra GitHub release asset: ${stale_name}"
+            gh api -X DELETE "repos/${gh_repo}/releases/assets/${stale_id}" >/dev/null
+        fi
+    done < <(gh api "repos/${gh_repo}/releases/${gh_rel_id}/assets" --jq '.[] | "\(.id)\t\(.name)"')
+
     if [[ -n "$notes_file" && -f "$notes_file" ]]; then
         gh_body="$(cat "$notes_file")"
     else
@@ -482,8 +486,34 @@ if [[ "$target" == "github" || "$target" == "both" ]]; then
         -F "prerelease=false" \
         -f "make_latest=true" >/dev/null
 
-    echo "[3/4] Verifying live GitHub Releases HTTPS endpoints with bundled cacert.pem..."
-    verify_live_manifest "https://github.com/${gh_repo}/releases/latest/download/latest.json" "$version" "$build_num"
+    echo "[3/4] Verifying live GitHub Release bundle asset with bundled cacert.pem..."
+    gh_asset_url="https://github.com/${gh_repo}/releases/download/${gh_tag}/${sd_zip_name}"
+    gh_assets_json="$(gh api "repos/${gh_repo}/releases/${gh_rel_id}/assets")"
+    python3 - "$gh_assets_json" "$sd_zip_name" "$sd_zip_size" "$cacert" "$gh_asset_url" <<'PY'
+import json, subprocess, sys
+
+assets = json.loads(sys.argv[1])
+expected_name = sys.argv[2]
+expected_size = int(sys.argv[3])
+cacert = sys.argv[4]
+asset_url = sys.argv[5]
+
+names = [a["name"] for a in assets]
+assert names == [expected_name], f"Expected only [{expected_name}], got {names}"
+assert assets[0]["size"] == expected_size, f"Size mismatch: {assets[0]['size']} != {expected_size}"
+
+out = subprocess.check_output(
+    ["curl", "-fsSLI", "--max-redirs", "8", "--cacert", cacert,
+     "-A", "CloudTuneNX-OTA/1.0", asset_url],
+    text=True,
+)
+cl = None
+for line in out.splitlines():
+    if line.lower().startswith("content-length:"):
+        cl = int(line.split(":", 1)[1].strip())
+assert cl == expected_size, f"GitHub asset Content-Length mismatch: {cl} != {expected_size}"
+print(f"  OK bundle     {expected_size:>10,} B  {asset_url}")
+PY
 fi
 
 if [[ "$target" == "aliyun" || "$target" == "both" ]]; then

@@ -88,7 +88,7 @@ struct Status {
 
 struct Config {
     std::string manifest_url = kDefaultManifestUrl;
-    std::string fallback_manifest_url; // empty = auto GitHub Releases fallback when manifest_url == kDefaultManifestUrl
+    std::string fallback_manifest_url; // optional explicit fallback manifest URL; empty = disabled
     std::string sd_root;      // e.g. "sdmc:" on Switch or root dir on host
     std::string state_dir;    // e.g. "sdmc:/config/netease-switch"
     std::string ca_bundle;    // optional explicit CA bundle path

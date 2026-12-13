@@ -31,6 +31,7 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       version: ${{ steps.tag.outputs.version }}
+      already_published: ${{ steps.tag.outputs.already_published }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,6 +45,14 @@ jobs:
         run: |
           version="$(python3 scripts/check-release-tag.py "$RELEASE_TAG")"
           test -s "docs/releases/$RELEASE_TAG.md"
+          if [[ "$RELEASE_EVENT" == push ]] && \
+             [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq '.draft' 2>/dev/null || true)" == "false" ]]; then
+            echo "Release $RELEASE_TAG is already published; skipping duplicate tag-push workflow."
+            printf 'tag=%s\n' "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+            printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+            printf 'already_published=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           arguments=()
           if [[ "$RELEASE_EVENT" == workflow_dispatch ]]; then
             arguments+=(--allow-missing-tag)
@@ -51,10 +60,12 @@ jobs:
           python3 scripts/release-target.py "$RELEASE_TAG" --commit "$GITHUB_SHA" "${arguments[@]}"
           printf 'tag=%s\n' "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'already_published=false\n' >> "$GITHUB_OUTPUT"
 
   ci:
     name: Test and build this tag
     needs: validate
+    if: ${{ needs.validate.outputs.already_published != 'true' }}
     permissions:
       contents: read
     # A local reusable workflow uses the caller's immutable event SHA,
@@ -66,6 +77,7 @@ jobs:
   publish:
     name: Verify and publish the tested assets
     needs: [validate, ci]
+    if: ${{ needs.validate.outputs.already_published != 'true' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     permissions:
@@ -104,10 +116,6 @@ jobs:
           python3 scripts/release-target.py "$RELEASE_TAG" --commit "$GITHUB_SHA" "${arguments[@]}"
           assets=(
             "dist/release/CloudTuneNX-$RELEASE_VERSION-sd.zip"
-            "dist/release/CloudTuneNX-$RELEASE_VERSION-symbols.zip"
-            "dist/release/CloudTuneNX-$RELEASE_VERSION-docs.zip"
-            "dist/release/CloudTuneNX-$RELEASE_VERSION-manifest.json"
-            "dist/release/SHA256SUMS"
           )
           notes="$RUNNER_TEMP/cloudtune-release-notes.md"
           cp "docs/releases/$RELEASE_TAG.md" "$notes"
@@ -124,17 +132,17 @@ jobs:
           roundtrip="$RUNNER_TEMP/cloudtune-release-roundtrip"
           mkdir "$roundtrip"
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$roundtrip"
-          python3 scripts/verify-package.py "$roundtrip" \
-            --version "$RELEASE_VERSION" --commit "$GITHUB_SHA"
-          for asset in "${assets[@]}"; do
-            cmp "$asset" "$roundtrip/${asset##*/}"
-          done
+          mapfile -t downloaded < <(find "$roundtrip" -maxdepth 1 -type f -printf '%f\n' | sort)
+          test "${#downloaded[@]}" -eq 1
+          test "${downloaded[0]}" = "CloudTuneNX-$RELEASE_VERSION-sd.zip"
+          cmp "${assets[0]}" "$roundtrip/${downloaded[0]}"
+          python3 -m zipfile -t "$roundtrip/${downloaded[0]}"
           python3 scripts/release-target.py "$RELEASE_TAG" --commit "$GITHUB_SHA" --verify-tag-only
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --draft=false --prerelease=false --latest
           {
             printf '## CloudTune NX %s\n\n' "$RELEASE_TAG"
-            printf '[下载 SD 安装包](%s/%s/releases/download/%s/CloudTuneNX-%s-sd.zip)\n\n' \
+            printf '[下载 SD 卡合集包](%s/%s/releases/download/%s/CloudTuneNX-%s-sd.zip)\n\n' \
               "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$RELEASE_TAG" "$RELEASE_VERSION"
-            printf '包含 NRO、后台服务和 Tesla 覆盖层；另附符号包、文档包、manifest 与 SHA256SUMS。\n'
+            printf '包含 NRO、后台服务、Tesla 覆盖层与证书的完整 SD 卡合集包。\n'
           } >> "$GITHUB_STEP_SUMMARY"

@@ -370,7 +370,7 @@ void MusicView::ota_tools() {
     st.has_rollback_backup = ota_->has_rollback_backup();
     const std::string source_label =
         (ota_url_ == ota::kDefaultManifestUrl)
-            ? std::string("阿里云 HTTPS（主）· GitHub Releases（备）")
+            ? std::string("阿里云 HTTPS（官方 OTA）")
             : ota_url_;
     std::string desc = "CloudTune NX 软件更新\n当前版本：v" CLOUDTUNE_VERSION " (b" +
                        std::to_string(st.current_build > 0 ? st.current_build : 1) + ")\n自动更新：" +

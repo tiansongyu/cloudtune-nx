@@ -1020,12 +1020,7 @@ Status Updater::check_and_apply(bool manual, ProgressCallback cb, const std::ato
 
     const std::string ca_bundle = resolve_ca_bundle();
     std::string body, err;
-    const std::string fallback_url =
-        !cfg.fallback_manifest_url.empty()
-            ? cfg.fallback_manifest_url
-            : (!cfg.allow_insecure_http_for_tests && cfg.manifest_url == kDefaultManifestUrl
-                   ? std::string(kFallbackManifestUrl)
-                   : std::string());
+    const std::string fallback_url = cfg.fallback_manifest_url;
     if (!http_get_text(cfg, ca_bundle, cfg.manifest_url, body, err, cancel)) {
         ota_log(cfg.state_dir, "manifest primary failed (" + cfg.manifest_url + "): " + err);
         const bool cancelled = cancel && cancel->load();

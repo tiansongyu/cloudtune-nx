@@ -2,6 +2,12 @@
 
 All notable changes to **CloudTune NX** are documented in this file.
 
+## [0.3.8] - 2026-12-13
+
+### Changed
+- **精简 GitHub Releases 附件**：[scripts/publish-ota.sh](scripts/publish-ota.sh) 与 [.github/workflows/release.yml](.github/workflows/release.yml) 发布 GitHub Release 时仅上传单个 SD 卡合集包 `CloudTuneNX-<version>-sd.zip`，不再暴露零散组件文件、符号包、文档包或清单文件；阿里云 HTTPS 服务器继续托管完整增量 OTA 文件与校验清单。
+- **OTA 源配置精简**：默认直连阿里云高速 HTTPS OTA，保留旧版 GitHub URL 自动迁移逻辑与显式自定义备用源支持。
+
 ## [0.3.7] - 2026-12-13
 
 ### Fixed
