@@ -35,7 +35,9 @@ int main(int argc,char** argv) {
         require(ncmWriteQueueFile((directory+"/invalid.nsq").c_str(),entries,NCM_MAX_QUEUE+1)==-1,"oversized queue accepted");
         netease::playback::Engine engine({directory,argc>3?argv[3]:""});
         require(engine.start(),"engine start failed");
-        require(!engine.command(NcmCommand_Volume,1001),"invalid volume accepted");
+        require(engine.status().volume_permille==NCM_VOLUME_DEFAULT,"default volume must be 100%");
+        require(!engine.command(NcmCommand_Volume,NCM_VOLUME_MAX+1),"invalid volume accepted");
+        require(engine.command(NcmCommand_Volume,NCM_VOLUME_MAX),"150% boost volume rejected");
         require(!engine.command(NcmCommand_Repeat,3),"invalid repeat accepted");
         require(engine.command(NcmCommand_LoadQueue,0),"queue command rejected");
         waitFor([&]{return engine.status().state==NcmPlayback_Playing;},"never started playing",15000);

@@ -168,7 +168,7 @@ struct Engine::Impl {
         sink.can_start_work = config.can_start_work;
         commands.reserve(CommandCapacity + 1);
         snapshot.version = NCM_PROTOCOL_VERSION;
-        snapshot.volume_permille = 700;
+        snapshot.volume_permille = NCM_VOLUME_DEFAULT;
         snapshot.queue_index = UINT32_MAX;
         copyText(snapshot.message, "Ready");
     }
@@ -619,6 +619,10 @@ struct Engine::Impl {
         ++decodedPosition;
         return true;
     }
+    static int16_t scaleSample(int16_t sample, uint32_t volume) {
+        const int32_t scaled = (int32_t(sample) * int32_t(volume)) / 1000;
+        return static_cast<int16_t>(std::clamp<int32_t>(scaled, -32768, 32767));
+    }
     size_t render(int16_t *out, size_t requested, uint32_t volume) {
         const uint32_t rate = decoder.sample_rate();
         if (rate == SampleRate && !havePair && phase == 0.0) {
@@ -636,10 +640,10 @@ struct Engine::Impl {
                 if (ch == 2) {
                     if (volume == 1000) std::memcpy(dst, src, n * 4);
                     else for (size_t i = 0; i < n * 2; ++i)
-                        dst[i] = static_cast<int16_t>((int32_t(src[i]) * int32_t(volume)) / 1000);
+                        dst[i] = scaleSample(src[i], volume);
                 } else {
                     for (size_t i = 0; i < n; ++i) {
-                        const int16_t s = static_cast<int16_t>((int32_t(src[i]) * int32_t(volume)) / 1000);
+                        const int16_t s = scaleSample(src[i], volume);
                         dst[i * 2] = dst[i * 2 + 1] = s;
                     }
                 }
@@ -657,8 +661,10 @@ struct Engine::Impl {
         const double ratio = static_cast<double>(rate) / SampleRate;
         const double scale = static_cast<double>(volume) / 1000.0;
         while (produced < requested) {
-            out[produced * 2] = static_cast<int16_t>((leftA + (leftB - leftA) * phase) * scale);
-            out[produced * 2 + 1] = static_cast<int16_t>((rightA + (rightB - rightA) * phase) * scale);
+            const double l = (leftA + (leftB - leftA) * phase) * scale;
+            const double r = (rightA + (rightB - rightA) * phase) * scale;
+            out[produced * 2] = static_cast<int16_t>(std::clamp<double>(l, -32768.0, 32767.0));
+            out[produced * 2 + 1] = static_cast<int16_t>(std::clamp<double>(r, -32768.0, 32767.0));
             ++produced; phase += ratio;
             while (phase >= 1.0) {
                 phase -= 1.0;
@@ -1083,7 +1089,7 @@ void Engine::stop() {
 }
 bool Engine::command(NcmCommand cmd, uint32_t arg) {
     if (!impl_->running || cmd < NcmCommand_LoadQueue || cmd > NcmCommand_ClearQueue ||
-        (cmd == NcmCommand_Volume && arg > 1000) || (cmd == NcmCommand_Repeat && arg > NcmRepeat_All) ||
+        (cmd == NcmCommand_Volume && arg > NCM_VOLUME_MAX) || (cmd == NcmCommand_Repeat && arg > NcmRepeat_All) ||
         (cmd == NcmCommand_Shuffle && arg > 1) || (cmd == NcmCommand_LoadQueue && arg >= NCM_MAX_QUEUE))
         return false;
     std::unique_lock<std::mutex> lock(impl_->mutex);

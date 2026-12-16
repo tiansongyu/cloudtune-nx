@@ -82,12 +82,18 @@ inline Rect account(int row) {
 }
 inline Rect transport(int index, bool full) {
     if (full) {
-        const Rect controls[] = {{80, 576, 160, 52}, {259, 576, 52, 52}, {323, 576, 52, 52},
-                                 {387, 576, 52, 52}, {458, 576, 52, 52}, {1120, 576, 80, 52}};
+        const Rect controls[] = {{80, 576, 172, 52}, {264, 576, 52, 52}, {328, 576, 52, 52},
+                                 {392, 576, 52, 52}, {458, 576, 52, 52}, {1120, 576, 80, 52}};
         return controls[std::clamp(index, 0, 5)];
     }
     const Rect controls[] = {{24, 594, 368, 56}, {426, 596, 44, 44},  {478, 596, 44, 44},
-                             {530, 596, 44, 44}, {1000, 596, 60, 44}, {1072, 596, 168, 44}};
+                             {530, 596, 44, 44}, {982, 596, 50, 44}, {1044, 592, 206, 56}};
     return controls[std::clamp(index, 0, 5)];
+}
+inline Rect mini_volume_down() {
+    return {1048, 618, 30, 26};
+}
+inline Rect mini_volume_up() {
+    return {1214, 618, 30, 26};
 }
 } // namespace netease::ui

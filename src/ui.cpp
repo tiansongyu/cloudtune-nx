@@ -211,6 +211,7 @@ MusicView::MusicView(Model &m, Player &p, ota::Updater *updater, SwitchPerforman
     theme.addColor("brls/button/primary_enabled_background", kRed);
     theme.addColor("brls/button/primary_enabled_text", kWhite);
     theme.addColor("brls/button/highlight_enabled_text", kSelText);
+    playback_.volume_permille = NCM_VOLUME_DEFAULT;
     last_frame_ = last_poll_ = last_qr_ = std::chrono::steady_clock::now();
     last_poll_ -= std::chrono::seconds(1); last_airplay_poll_ = last_poll_;
     auto bind = [this](brls::ControllerButton b, std::function<void()> f, bool rep = false) {
@@ -229,14 +230,19 @@ MusicView::MusicView(Model &m, Player &p, ota::Updater *updater, SwitchPerforman
     bind(brls::BUTTON_NAV_RIGHT, [this] { navigate(2); }, true);
     bind(brls::BUTTON_LB, [this] { player_.command(NcmCommand_Previous); });
     bind(brls::BUTTON_RB, [this] { player_.command(NcmCommand_Next); });
-    bind(brls::BUTTON_LT, [this] { player_.command(NcmCommand_Volume, playback_.volume_permille > 50 ? playback_.volume_permille - 50 : 0); }, true);
-    bind(brls::BUTTON_RT, [this] { player_.command(NcmCommand_Volume, std::min(1000u, playback_.volume_permille + 50)); }, true);
+    bind(brls::BUTTON_LT, [this] { adjust_volume(-50); }, true);
+    bind(brls::BUTTON_RT, [this] { adjust_volume(+50); }, true);
     bind(brls::BUTTON_START, [this] { switch_page(Page::Player); });
     bind(brls::BUTTON_BACK, [this] { confirm_exit(); });
     bindKey(brls::BRLS_KBD_KEY_SPACE, [this] { play_pause(); });
     bindKey(brls::BRLS_KBD_KEY_X, [this] { action_x(); });
     bindKey(brls::BRLS_KBD_KEY_P, [this] { switch_page(Page::Player); });
     bindKey(brls::BRLS_KBD_KEY_F, [this] { input_search(); });
+    bindKey(brls::BRLS_KBD_KEY_MINUS, [this] { adjust_volume(-50); });
+    bindKey(brls::BRLS_KBD_KEY_LEFT_BRACKET, [this] { adjust_volume(-50); });
+    bindKey(brls::BRLS_KBD_KEY_EQUAL, [this] { adjust_volume(+50); });
+    bindKey(brls::BRLS_KBD_KEY_RIGHT_BRACKET, [this] { adjust_volume(+50); });
+    bindKey(brls::BRLS_KBD_KEY_M, [this] { toggle_mute(); });
     bindKey(brls::BRLS_KBD_KEY_TAB, [this] {
         if (player_open_) back();
         else region_ = region_ == ui::Region::Sidebar ? ui::Region::Content : ui::Region::Sidebar;
@@ -555,7 +561,7 @@ void MusicView::navigate(int d) {
         if (d == -2 || d == 2) {
             if (!airplay_source(playback_) && playback_.duration_ms)
                 player_.command(NcmCommand_Seek, uint32_t(std::clamp<int64_t>(int64_t(playback_.position_ms) + (d > 0 ? 10000 : -10000), 0, playback_.duration_ms)));
-        } else player_.command(NcmCommand_Volume, uint32_t(std::clamp(int(playback_.volume_permille) - d * 50, 0, 1000)));
+        } else adjust_volume(-d * 50);
         return;
     }
     if (region_ == ui::Region::Sidebar) {
@@ -852,6 +858,27 @@ void MusicView::finish_play_first(const Snapshot &s) {
     if (!s.items.empty() && s.items.front().kind == MediaKind::Song) model_.play(s, 0);
     else model_.report("当前歌单暂无可播放的歌曲");
 }
+void MusicView::set_volume(uint32_t permille) {
+    permille = std::min<uint32_t>(permille, NCM_VOLUME_MAX);
+    if (permille > 0) last_nonzero_volume_ = permille;
+    playback_.volume_permille = permille;
+    volume_override_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(450);
+    volume_hud_time_ = 0;
+    player_.command(NcmCommand_Volume, permille);
+}
+void MusicView::adjust_volume(int delta_permille) {
+    const int next = std::clamp<int>(static_cast<int>(playback_.volume_permille) + delta_permille, 0,
+                                     static_cast<int>(NCM_VOLUME_MAX));
+    set_volume(static_cast<uint32_t>(next));
+}
+void MusicView::toggle_mute() {
+    if (playback_.volume_permille > 0) {
+        last_nonzero_volume_ = playback_.volume_permille;
+        set_volume(0);
+    } else {
+        set_volume(last_nonzero_volume_ > 0 ? last_nonzero_volume_ : NCM_VOLUME_DEFAULT);
+    }
+}
 void MusicView::activate_transport(int i) {
     press_time_ = 0;
     if (i == 0 && !player_open_) { switch_page(Page::Player); return; }
@@ -861,12 +888,22 @@ void MusicView::activate_transport(int i) {
     else if (i == 4) { if (!player_open_) switch_page(Page::Queue); else if (!airplay_source(playback_) && playback_.track_id) model_.like(playback_.track_id); }
     else if (i == 5 && player_open_) switch_page(Page::Queue);
     else if ((i == 5 && !player_open_) || (i == 0 && player_open_))
-        options("音量", {"静音", "25%", "50%", "75%", "100%"}, [this](int k) { player_.command(NcmCommand_Volume, k * 250); },
-                std::clamp(int((playback_.volume_permille + 125) / 250), 0, 4));
+        options("音量调节（ZL − / ZR + · 最高 150%）",
+                {"静音 (0%)", "25%", "50%", "75%", "100% (默认)", "125% (增益)", "150% (最大增益)"},
+                [this](int k) { set_volume(static_cast<uint32_t>(k * 250)); },
+                std::clamp(int((playback_.volume_permille + 125) / 250), 0, 6));
 }
 void MusicView::tap(float x, float y) {
     if (x < 0 || x >= ui::Width || y < 0 || y >= ui::Height) return;
     if ((player_open_ && y >= 566 && y < 641) || (!player_open_ && y >= ui::MiniTop && y < ui::HintsTop)) {
+        if (!player_open_) {
+            if (ui::mini_volume_down().contains(x, y)) {
+                transport_ = 5; region_ = ui::Region::Playback; adjust_volume(-50); return;
+            }
+            if (ui::mini_volume_up().contains(x, y)) {
+                transport_ = 5; region_ = ui::Region::Playback; adjust_volume(+50); return;
+            }
+        }
         for (int i = 0; i < 6; ++i)
             if (ui::transport(i, player_open_).contains(x, y)) {
                 transport_ = i; if (!player_open_) region_ = ui::Region::Playback; activate_transport(i); return;
@@ -1290,24 +1327,54 @@ void MusicView::paint_player(NVGcontext *v, const Snapshot &s, bool full) {
     play_icon(v, play.x + play.w / 2 + (paused ? 1.f : 0.f), play.y + play.h / 2, paused, 16, full ? kWhite : kBg);
     skip_icon(v, next.x + next.w / 2, next.y + next.h / 2, true);
     if (full) {
-        const float vol_ratio = std::clamp(float(playback_.volume_permille) / 1000.f, 0.f, 1.f);
-        text(v, 88, 598, 12, kSubtle, "音量 " + std::to_string(playback_.volume_permille / 10) + "%", 140);
-        rect(v, 88, 609, 132, 4, nvgRGBA(255, 255, 255, 24), 2);
-        rect(v, 88, 609, 132 * vol_ratio, 4, kWhite, 2);
+        const uint32_t vol = std::min<uint32_t>(playback_.volume_permille, NCM_VOLUME_MAX);
+        const bool boosted = vol > 1000;
+        const float base_ratio = std::clamp(float(std::min<uint32_t>(vol, 1000)) / float(NCM_VOLUME_MAX), 0.f, 1.f);
+        const float full_ratio = std::clamp(float(vol) / float(NCM_VOLUME_MAX), 0.f, 1.f);
+        const float unity_x = 88.f + 150.f * (1000.f / float(NCM_VOLUME_MAX));
+        const std::string vlabel = vol == 0 ? "音量 静音"
+                                 : boosted ? ("音量 " + std::to_string(vol / 10) + "% · 增益")
+                                           : ("音量 " + std::to_string(vol / 10) + "%");
+        text(v, 88, 598, 12, boosted ? kSelText : kSubtle, vlabel, 160);
+        rect(v, 88, 609, 150, 4, nvgRGBA(255, 255, 255, 24), 2);
+        rect(v, unity_x, 606, 1.5f, 10, nvgRGBA(255, 255, 255, 55), 0.75f);
+        if (base_ratio > 0) rect(v, 88, 609, 150 * base_ratio, 4, kWhite, 2);
+        if (boosted) rect(v, unity_x, 609, 150 * (full_ratio - base_ratio), 4, kRed, 2);
+        circle(v, 88 + 150 * full_ratio, 611, 4.f, boosted ? kRed : kWhite);
         const auto lk = ui::transport(4, true);
         text(v, lk.x + 15, lk.y + 35, 23, inc ? kSubtle : s.likes.count(playback_.track_id) ? kRed : kMuted, inc ? "—" : "♥", 40);
         glass_panel(v, 1120, 582, 80, 40, 10, kPanel, kHairline);
         text(v, 1146, 608, 14, kWhite, "队列", 48);
     } else {
-        nav_icon(v, 5, 1030, 618, kMuted);
+        nav_icon(v, 5, 1007, 618, kMuted);
+        const auto vc = ui::transport(5, false);
+        const bool vc_foc = region_ == ui::Region::Playback && transport_ == 5;
+        glass_panel(v, vc.x, vc.y, vc.w, vc.h, 11, vc_foc ? kRaised : kPanel, vc_foc ? kHairlineStrong : kHairline);
         const bool bg_ok = player_.background(), bg_wait = player_.waiting_for_background();
-        circle(v, 1084, 610, 3.5f, bg_ok ? kMint : bg_wait ? kAmber : kSubtle);
-        text(v, 1094, 615, 12, bg_ok ? kWhite : kMuted,
-             bg_ok ? "后台服务运行中" : bg_wait ? "后台连接中" : "前台播放", 140);
-        const float vol_ratio = std::clamp(float(playback_.volume_permille) / 1000.f, 0.f, 1.f);
-        text(v, 1082, 639, 12, kSubtle, std::to_string(playback_.volume_permille / 10) + "%", 40);
-        rect(v, 1124, 633, 100, 4, nvgRGBA(255, 255, 255, 24), 2);
-        rect(v, 1124, 633, 100 * vol_ratio, 4, kMuted, 2);
+        circle(v, 1056, 606, 3.f, bg_ok ? kMint : bg_wait ? kAmber : kSubtle);
+        text(v, 1064, 610, 11, bg_ok ? kMuted : kSubtle,
+             bg_ok ? "后台运行中" : bg_wait ? "后台连接中" : "前台播放", 104);
+        const uint32_t vol = std::min<uint32_t>(playback_.volume_permille, NCM_VOLUME_MAX);
+        const bool boosted = vol > 1000;
+        const std::string vtxt = vol == 0 ? "静音" : (std::to_string(vol / 10) + "%");
+        nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
+        nvgFontSize(v, 12);
+        const float vtw = nvgTextBounds(v, 0, 0, vtxt.c_str(), nullptr, nullptr);
+        text(v, vc.x + vc.w - 10 - vtw, 611, 12, boosted ? kSelText : vol == 0 ? kSubtle : kWhite, vtxt, 56);
+        const auto vdn = ui::mini_volume_down(), vup = ui::mini_volume_up();
+        rect(v, vdn.x + 2, vdn.y + 3, vdn.w - 4, vdn.h - 6, nvgRGBA(255, 255, 255, 14), 6);
+        text(v, vdn.x + 10, vdn.y + 18, 14, kWhite, "−", 16);
+        rect(v, vup.x + 2, vup.y + 3, vup.w - 4, vup.h - 6, nvgRGBA(255, 255, 255, 14), 6);
+        text(v, vup.x + 10, vup.y + 18, 14, kWhite, "+", 16);
+        const float bx = 1084.f, bw = 124.f, by = 629.f;
+        const float base_ratio = std::clamp(float(std::min<uint32_t>(vol, 1000)) / float(NCM_VOLUME_MAX), 0.f, 1.f);
+        const float full_ratio = std::clamp(float(vol) / float(NCM_VOLUME_MAX), 0.f, 1.f);
+        const float unity_x = bx + bw * (1000.f / float(NCM_VOLUME_MAX));
+        rect(v, bx, by, bw, 4, nvgRGBA(255, 255, 255, 24), 2);
+        rect(v, unity_x, by - 2.f, 1.5f, 8.f, nvgRGBA(255, 255, 255, 55), 0.75f);
+        if (base_ratio > 0) rect(v, bx, by, bw * base_ratio, 4, kWhite, 2);
+        if (boosted) rect(v, unity_x, by, bw * (full_ratio - base_ratio), 4, kRed, 2);
+        circle(v, bx + bw * full_ratio, by + 2.f, 3.5f, boosted ? kRed : kWhite);
     }
     const float px = full ? 540.f : 620.f, pw = full ? 550.f : 344.f, py = full ? 611.f : 636.f;
     text(v, px, py - 14, 12, kSubtle, duration_text(playback_.position_ms), 80);
@@ -1448,9 +1515,41 @@ void MusicView::paint_hints(NVGcontext *v, const Snapshot &s) {
     if (player_open_) text(v, 366, 696, 13, kSubtle, airplay_source(playback_) ? "↑ ↓ 音量" : "← → 快进 10 秒   ↑ ↓ 音量", 282);
     else if (s.page == Page::Settings) text(v, 366, 696, 12, kSubtle, "X 动效 / 画面范围 / 软件更新", 280);
     hint(696, "L/R", airplay_source(playback_) ? "切回云音乐" : "切歌", 106);
-    hint(864, "ZL/ZR", "音量", 60);
+    hint(850, "ZL/ZR", "音量 ±", 88);
     hint(1008, "+", player_open_ ? "收起" : "正在播放", 100);
     hint(1160, "−", "退出", 60);
+}
+void MusicView::paint_volume_hud(NVGcontext *v) {
+    constexpr float kDuration = 1.8f;
+    if (volume_hud_time_ >= kDuration) return;
+    const float alpha = reduced_motion_
+                            ? 1.f
+                            : std::min(ease(volume_hud_time_, .10f), std::clamp((kDuration - volume_hud_time_) / .20f, 0.f, 1.f));
+    const uint32_t vol = std::min<uint32_t>(playback_.volume_permille, NCM_VOLUME_MAX);
+    const bool boosted = vol > 1000;
+    const float base_ratio = std::clamp(float(std::min<uint32_t>(vol, 1000)) / float(NCM_VOLUME_MAX), 0.f, 1.f);
+    const float full_ratio = std::clamp(float(vol) / float(NCM_VOLUME_MAX), 0.f, 1.f);
+    const float x = 440.f, y = 24.f, w = 308.f, h = 54.f;
+    const float bx = x + 16.f, bw = w - 32.f, by = y + 38.f;
+    const float unity_x = bx + bw * (1000.f / float(NCM_VOLUME_MAX));
+    nvgSave(v);
+    nvgGlobalAlpha(v, alpha);
+    soft_shadow(v, x, y, w, h, 14, 18.f, 140);
+    glass_panel(v, x, y, w, h, 14, kRaised, boosted ? nvgRGBA(250, 45, 72, 110) : kHairlineStrong);
+    const std::string title = vol == 0 ? "静音" : boosted ? "音量增益" : "音量";
+    text(v, x + 16, y + 25, 13, boosted ? kSelText : kMuted, title, 88);
+    text(v, x + 108, y + 25, 12, kSubtle, "ZL −  ·  ZR +", 110);
+    const std::string pct = std::to_string(vol / 10) + "%";
+    nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
+    nvgFontSize(v, 15);
+    const float pw = nvgTextBounds(v, 0, 0, pct.c_str(), nullptr, nullptr);
+    text(v, x + w - 16 - pw, y + 26, 15, boosted ? kSelText : kWhite, pct, 64);
+    rect(v, bx, by, bw, 5, nvgRGBA(255, 255, 255, 24), 2.5f);
+    rect(v, unity_x, by - 2.f, 1.5f, 9.f, nvgRGBA(255, 255, 255, 65), 0.75f);
+    if (base_ratio > 0) rect(v, bx, by, bw * base_ratio, 5, kWhite, 2.5f);
+    if (boosted) rect(v, unity_x, by, bw * (full_ratio - base_ratio), 5, kRed, 2.5f);
+    circle(v, bx + bw * full_ratio, by + 2.5f, 4.5f, boosted ? kRed : kWhite);
+    nvgRestore(v);
 }
 void MusicView::draw(NVGcontext *v, float x, float y, float w, float h, brls::Style, brls::FrameContext *) {
     begin_artwork_frame(v);
@@ -1467,9 +1566,11 @@ void MusicView::draw(NVGcontext *v, float x, float y, float w, float h, brls::St
     }
     const auto now = std::chrono::steady_clock::now();
     const float dt = std::clamp(std::chrono::duration<float>(now - last_frame_).count(), 0.f, .1f);
-    last_frame_ = now; focus_time_ += dt; page_time_ += dt; press_time_ += dt; notice_time_ += dt; cover_time_ += dt;
+    last_frame_ = now; focus_time_ += dt; page_time_ += dt; press_time_ += dt; notice_time_ += dt; cover_time_ += dt; volume_hud_time_ += dt;
     if (now - last_poll_ > std::chrono::milliseconds(200)) {
+        const uint32_t pending_vol = playback_.volume_permille;
         playback_ = player_.status(); last_poll_ = now;
+        if (now < volume_override_until_) playback_.volume_permille = pending_vol;
         if (!airplay_source(playback_)) model_.lyrics_for(playback_.track_id);
         display_ = model_.snapshot(); reconcile(display_); finish_play_first(display_);
         std::vector<Media> visible;
@@ -1539,6 +1640,7 @@ void MusicView::draw(NVGcontext *v, float x, float y, float w, float h, brls::St
         circle(v, 1138, 53, 4, kRed);
         text(v, 1152, 58, 13, kMuted, "加载中", 76);
     }
+    paint_volume_hud(v);
     paint_hints(v, s);
     nvgRestore(v);
 }

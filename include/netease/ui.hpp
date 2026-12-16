@@ -37,6 +37,9 @@ class MusicView : public brls::View {
     void reset_content();
     void activate_header(const Snapshot &);
     void activate_transport(int);
+    void set_volume(uint32_t permille);
+    void adjust_volume(int delta_permille);
+    void toggle_mute();
     void play_pause();
     void finish_play_first(const Snapshot &);
     std::vector<std::pair<ui::Rect, std::string>> headers(const Snapshot &) const;
@@ -45,6 +48,7 @@ class MusicView : public brls::View {
     float content_top(const Snapshot &) const;
     void focus_ring(NVGcontext *, ui::Rect, float radius = 10);
     void paint_hints(NVGcontext *, const Snapshot &);
+    void paint_volume_hud(NVGcontext *);
     void action_x();
     void tap(float x, float y);
     void scroll_rows(int rows);
@@ -120,7 +124,9 @@ class MusicView : public brls::View {
     std::string view_key_, anchor_, last_focus_, last_notice_, collection_cover_;
     std::string current_artwork_, previous_artwork_;
     uint64_t account_id_ = 0, last_track_ = 0;
-    float focus_time_ = 1, page_time_ = 1, press_time_ = 1, notice_time_ = 10;
+    float focus_time_ = 1, page_time_ = 1, press_time_ = 1, notice_time_ = 10, volume_hud_time_ = 10;
+    uint32_t last_nonzero_volume_ = NCM_VOLUME_DEFAULT;
+    std::chrono::steady_clock::time_point volume_override_until_{};
     float cover_time_ = 1, tonearm_ = .08f, lyric_offset_ = 0;
     int last_lyric_ = -1;
     ui::Rect focus_target_{0, 0, 0, 0};

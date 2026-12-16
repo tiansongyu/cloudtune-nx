@@ -221,7 +221,13 @@ static uint32_t overlay_seek_clamp(uint32_t pos, uint32_t dur, int32_t delta) {
 }
 static uint32_t overlay_vol_clamp(uint32_t vol, int32_t delta) {
     if (delta < 0) return vol > (uint32_t)(-delta) ? vol - (uint32_t)(-delta) : 0;
-    return vol + (uint32_t)delta > 1000u ? 1000u : vol + (uint32_t)delta;
+    return vol + (uint32_t)delta > NCM_VOLUME_MAX ? NCM_VOLUME_MAX : vol + (uint32_t)delta;
+}
+static int16_t pcm_scale_clamp(int16_t sample, uint32_t vol) {
+    int32_t scaled = ((int32_t)sample * (int32_t)vol) / 1000;
+    if (scaled < -32768) return -32768;
+    if (scaled > 32767) return 32767;
+    return (int16_t)scaled;
 }
 static void prop_overlay_arithmetic_clamps(void) {
     const uint32_t edges[] = {0u, 1u, 14999u, 15000u, 15001u, 180000u, UINT32_MAX - 15000u, UINT32_MAX - 1u, UINT32_MAX};
@@ -241,12 +247,23 @@ static void prop_overlay_arithmetic_clamps(void) {
         const uint32_t back = overlay_seek_clamp(pos, dur, -15000);
         const uint32_t fwd = overlay_seek_clamp(pos, dur, +15000);
         check(back <= pos && (!dur || fwd <= dur), "74ae5f9: randomized seek clamp failed");
-        const uint32_t vol = (uint32_t)(rng_next() % 1001);
-        check(overlay_vol_clamp(vol, -50) <= vol && overlay_vol_clamp(vol, +50) <= 1000u, "74ae5f9: vol clamp failed");
+        const uint32_t vol = (uint32_t)(rng_next() % (NCM_VOLUME_MAX + 1));
+        const uint32_t vdn = overlay_vol_clamp(vol, -50);
+        const uint32_t vup = overlay_vol_clamp(vol, +50);
+        check(vdn <= vol && vup >= vol && vup <= NCM_VOLUME_MAX, "74ae5f9: vol clamp failed");
+        if (vol > 0) check(vdn < vol, "volume decrease must strictly decrease when > 0");
+        if (vol < NCM_VOLUME_MAX) check(vup > vol, "volume increase must strictly increase when < 150%");
+        const int16_t sample = (int16_t)(rng_next() & 0xffffu);
+        const int16_t out = pcm_scale_clamp(sample, vol);
+        if (sample > 0 && vol > 0) check(out >= 0, "150% PCM gain wrapped positive sample negative");
+        if (sample < 0 && vol > 0) check(out <= 0, "150% PCM gain wrapped negative sample positive");
+        if (vol == 1000u) check(out == sample, "100% unity gain altered PCM sample");
         const uint32_t rep = (uint32_t)(rng_next() % 3);
         check(((rep + 1) % 3) <= NcmRepeat_All, "74ae5f9: repeat mod 3 out of range");
     }
-    printf("PASS PROP_I3 (74ae5f9): 81 boundary + 500 randomized overlay arithmetic clamp trials\n");
+    check(pcm_scale_clamp(32767, NCM_VOLUME_MAX) == 32767, "150% max positive saturation failed");
+    check(pcm_scale_clamp(-32768, NCM_VOLUME_MAX) == -32768, "150% max negative saturation failed");
+    printf("PASS PROP_I3 (74ae5f9): 81 boundary + 500 randomized overlay & 150%% PCM gain clamp trials\n");
 }
 
 int main(void) {

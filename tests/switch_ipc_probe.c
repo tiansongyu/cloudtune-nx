@@ -17,7 +17,7 @@
 u32 __nx_applet_type = AppletType_None;
 u64 __nx_heap_size = 2u * 1024u * 1024u;
 static NcmIpcServer server;
-static NcmPlaybackStatus snapshot = {.version=NCM_PROTOCOL_VERSION, .volume_permille=700};
+static NcmPlaybackStatus snapshot = {.version=NCM_PROTOCOL_VERSION, .volume_permille=NCM_VOLUME_DEFAULT};
 static atomic_bool slow_once;
 static Result dispatch(void* context, const NcmIpcServerRequest* r, u8* out, size_t* size) {
     (void)context;
@@ -32,7 +32,7 @@ static Result dispatch(void* context, const NcmIpcServerRequest* r, u8* out, siz
         u32 volume=0;
         if(r->data_size<4) return MAKERESULT(Module_Libnx,LibnxError_BadInput);
         memcpy(&volume,r->data,4);
-        if(volume>1000) return MAKERESULT(Module_Libnx,LibnxError_BadInput);
+        if(volume>NCM_VOLUME_MAX) return MAKERESULT(Module_Libnx,LibnxError_BadInput);
         snapshot.volume_permille=volume;
     } else return MAKERESULT(Module_Libnx,LibnxError_BadInput);
     return 0;
@@ -71,11 +71,11 @@ int main(void) {
           "old private-SM path reproduces hardware 0x10801");
     CHECK(R_SUCCEEDED(ncmPlaybackInitialize()),"production client SM acquisition and version handshake");
     NcmPlaybackStatus status;
-    CHECK(R_SUCCEEDED(ncmPlaybackGetStatus(&status)) && status.version==1 && status.volume_permille==700,
+    CHECK(R_SUCCEEDED(ncmPlaybackGetStatus(&status)) && status.version==1 && status.volume_permille==NCM_VOLUME_DEFAULT,
           "216-byte playback snapshot");
     CHECK(R_SUCCEEDED(ncmPlaybackPause()) && R_SUCCEEDED(ncmPlaybackGetStatus(&status)) &&
           status.state==NcmPlayback_Paused,"pause command and authoritative state");
-    CHECK(R_FAILED(ncmPlaybackSetVolume(1001)) && ncmPlaybackIsActive(),"valid command rejection retains session");
+    CHECK(R_FAILED(ncmPlaybackSetVolume(NCM_VOLUME_MAX+1)) && ncmPlaybackIsActive(),"valid command rejection retains session");
     Service overlay;
     CHECK(R_SUCCEEDED(smGetService(&overlay,NCM_SERVICE_NAME)),"second overlay-like session");
     const u32 volume=420;

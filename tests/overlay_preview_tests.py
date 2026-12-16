@@ -115,7 +115,9 @@ class ServiceTest:
         self.check("bad magic rejected", self.rpc(magic=0)["result"] == 1)
         self.check("bad version rejected", self.rpc(version=2)["result"] == 1)
         self.check("unknown command rejected", self.rpc(9)["result"] == 2)
-        self.check("invalid volume rejected", self.rpc(16, 1001)["result"] == 3)
+        self.check("invalid volume rejected", self.rpc(16, 1501)["result"] == 3)
+        self.check("150% boost volume accepted", self.rpc(16, 1500)["result"] == 0)
+        self.check("volume reset to 0 after boost check", self.rpc(16, 0)["result"] == 0)
         self.check("invalid repeat rejected", self.rpc(18, 3)["result"] == 3)
 
         duplicate = subprocess.run(

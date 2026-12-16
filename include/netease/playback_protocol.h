@@ -10,6 +10,8 @@ extern "C" {
 #define NCM_PROGRAM_ID UINT64_C(0x42000000004E434D)
 #define NCM_PROTOCOL_VERSION 1u
 #define NCM_MAX_QUEUE 512u
+#define NCM_VOLUME_DEFAULT 1000u
+#define NCM_VOLUME_MAX 1500u
 #define NCM_CONFIG_DIRECTORY "sdmc:/config/netease-switch"
 #define NCM_QUEUE_PATH NCM_CONFIG_DIRECTORY "/queue.nsq"
 

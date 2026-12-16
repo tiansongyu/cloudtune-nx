@@ -18,7 +18,30 @@ class PlayerGui : public tsl::Gui {
                        *volume = nullptr, *mode = nullptr, *information = nullptr;
     std::chrono::steady_clock::time_point refresh{}, anim_time = std::chrono::steady_clock::now();
     double angle = 0;
+    unsigned volRepeatTick = 0;
     void control(Result rc) { if (R_FAILED(rc)) connected = ncmPlaybackIsActive(); refresh = {}; }
+    void setVolume(uint32_t next) {
+        if (!connected) return;
+        next = std::min<uint32_t>(next, NCM_VOLUME_MAX);
+        status.volume_permille = next;
+        if (volume) volume->setValue(std::to_string(next / 10) + "%");
+        control(ncmPlaybackSetVolume(next));
+    }
+    void adjustVolume(int delta) {
+        if (!connected) return;
+        const int clamped = std::clamp<int>(static_cast<int>(status.volume_permille) + delta, 0,
+                                            static_cast<int>(NCM_VOLUME_MAX));
+        setVolume(static_cast<uint32_t>(clamped));
+    }
+    void cycleVolume() {
+        if (!connected) return;
+        static constexpr uint32_t kSteps[] = {0, 250, 500, 750, 1000, 1250, 1500};
+        uint32_t next = kSteps[0];
+        for (uint32_t step : kSteps) {
+            if (step > status.volume_permille) { next = step; break; }
+        }
+        setVolume(next);
+    }
     void button(tsl::elm::List *list, const char *lbl, std::function<Result()> act, bool needConn = true) {
         auto *item = new tsl::elm::ListItem(lbl);
         item->setClickListener([this, act, needConn](u64 keys) {
@@ -79,11 +102,12 @@ class PlayerGui : public tsl::Gui {
             if (status.duration_ms) t = std::min<uint64_t>(t, status.duration_ms);
             return ncmPlaybackSeek(uint32_t(t));
         });
-        volume = new tsl::elm::ListItem("音量", "70%");
+        volume = new tsl::elm::ListItem("音量 · ◀减 / ▶加 · ZL/ZR", "100%");
         volume->setClickListener([this](u64 k) {
-            if (!connected) return (k & (HidNpadButton_A | HidNpadButton_Left | HidNpadButton_Right)) != 0;
-            if (k & HidNpadButton_Left) { control(ncmPlaybackSetVolume(status.volume_permille > 50 ? status.volume_permille - 50 : 0)); return true; }
-            if (k & (HidNpadButton_A | HidNpadButton_Right)) { control(ncmPlaybackSetVolume(std::min(status.volume_permille + 50, 1000u))); return true; }
+            if (!connected) return (k & (HidNpadButton_A | HidNpadButton_AnyLeft | HidNpadButton_AnyRight)) != 0;
+            if (k & HidNpadButton_AnyLeft) { adjustVolume(-50); return true; }
+            if (k & HidNpadButton_AnyRight) { adjustVolume(+50); return true; }
+            if (k & HidNpadButton_A) { cycleVolume(); return true; }
             return false;
         });
         list->addItem(volume);
@@ -134,11 +158,22 @@ class PlayerGui : public tsl::Gui {
         mode->setValue(status.repeat == NcmRepeat_One ? "单曲" : status.repeat == NcmRepeat_All ? "列表" : "顺序");
         information->setText(status.message);
     }
-    bool handleInput(u64 k, u64, const HidTouchState &, HidAnalogStickState, HidAnalogStickState) override {
+    bool handleInput(u64 k, u64 held, const HidTouchState &, HidAnalogStickState, HidAnalogStickState) override {
         if (!connected) return false;
         if (k & HidNpadButton_L) { control(ncmPlaybackPrevious()); return true; }
         if (k & HidNpadButton_R) { control(ncmPlaybackNext()); return true; }
+        if (k & HidNpadButton_ZL) { volRepeatTick = 0; adjustVolume(-50); return true; }
+        if (k & HidNpadButton_ZR) { volRepeatTick = 0; adjustVolume(+50); return true; }
         if (k & HidNpadButton_X) { control(ncmPlaybackPlayPause()); return true; }
+        if ((held & (HidNpadButton_ZL | HidNpadButton_ZR)) &&
+            ((held & HidNpadButton_ZL) == 0 || (held & HidNpadButton_ZR) == 0)) {
+            if (++volRepeatTick > 18 && (volRepeatTick % 4) == 0) {
+                adjustVolume((held & HidNpadButton_ZL) ? -50 : +50);
+                return true;
+            }
+        } else {
+            volRepeatTick = 0;
+        }
         return false;
     }
 };

@@ -165,7 +165,7 @@ bool Player::command_locked(NcmCommand cmd, uint32_t arg) {
 }
 NcmPlaybackStatus Player::status() {
     std::lock_guard<std::mutex> lock(mutex_);
-    NcmPlaybackStatus s{}; s.volume_permille = 700;
+    NcmPlaybackStatus s{}; s.volume_permille = NCM_VOLUME_DEFAULT;
 #ifdef __SWITCH__
     if (!background_ && remote_seen_ && !local_) connect_background();
     if (background_) {

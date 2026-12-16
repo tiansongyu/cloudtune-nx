@@ -49,7 +49,7 @@ struct MusicViewTestAccess {
         v.playback_.track_id = 101;
         v.playback_.position_ms = 98000;
         v.playback_.duration_ms = 272000;
-        v.playback_.volume_permille = 700;
+        v.playback_.volume_permille = NCM_VOLUME_DEFAULT;
         std::snprintf(v.playback_.title, sizeof(v.playback_.title), "%s", "晚风经过海岸");
         std::snprintf(v.playback_.artist, sizeof(v.playback_.artist), "%s", "CloudTune Sessions");
         v.airplay_.version = NCM_AIRPLAY_VERSION;
@@ -77,6 +77,15 @@ struct MusicViewTestAccess {
     }
     static void back(MusicView &v) {
         v.back();
+    }
+    static uint32_t volume(const MusicView &v) {
+        return v.playback_.volume_permille;
+    }
+    static void adjust_vol(MusicView &v, int delta) {
+        v.adjust_volume(delta);
+    }
+    static void mute(MusicView &v) {
+        v.toggle_mute();
     }
     static void tap(MusicView &v, float x, float y) {
         v.tap(x, y);
@@ -676,6 +685,25 @@ static void controller_checks(MusicView &v, Model &m, const std::string &assets)
     require(MusicViewTestAccess::selected(v) == 6, "Transport up must restore selected setting");
     MusicViewTestAccess::tap(v, 1100, 622); // Volume is a native modal.
     brls::Application::popActivity(brls::TransitionAnimation::NONE);
+    // Main-screen mini-player volume controls (- / + tap, 0..150% clamp, mute toggle).
+    MusicViewTestAccess::adjust_vol(v, +500);
+    require(MusicViewTestAccess::volume(v) == NCM_VOLUME_MAX,
+            "Volume boost must reach and clamp at 150%");
+    const auto vdn = ui::mini_volume_down(), vup = ui::mini_volume_up();
+    MusicViewTestAccess::tap(v, vdn.x + vdn.w / 2, vdn.y + vdn.h / 2);
+    require(MusicViewTestAccess::volume(v) == NCM_VOLUME_MAX - 50,
+            "Main-screen minus button must decrease volume by 5%");
+    MusicViewTestAccess::tap(v, vup.x + vup.w / 2, vup.y + vup.h / 2);
+    require(MusicViewTestAccess::volume(v) == NCM_VOLUME_MAX,
+            "Main-screen plus button must increase volume up to 150%");
+    MusicViewTestAccess::mute(v);
+    require(MusicViewTestAccess::volume(v) == 0, "Mute toggle must set volume to 0%");
+    MusicViewTestAccess::mute(v);
+    require(MusicViewTestAccess::volume(v) == NCM_VOLUME_MAX,
+            "Unmute toggle must restore previous non-zero volume");
+    MusicViewTestAccess::adjust_vol(v, -500);
+    require(MusicViewTestAccess::volume(v) == NCM_VOLUME_DEFAULT,
+            "Volume must step back cleanly to 100%");
     ModelTestAccess::set(m, root);
     MusicViewTestAccess::sync(v, root);
     MusicViewTestAccess::header(v, 1);
