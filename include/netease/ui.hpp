@@ -32,6 +32,10 @@ class MusicView : public brls::View {
     void confirm_exit();
     void display_options();
     bool save_preferences();
+    bool vip_badge_visible(const Snapshot &s) const {
+        return ui::resolve_vip_badge(vip_badge_mode_, s.account_vip);
+    }
+    void set_vip_badge_mode(ui::VipBadgeMode mode);
     void remember(const Snapshot &);
     void reconcile(const Snapshot &);
     void reset_content();
@@ -81,7 +85,7 @@ class MusicView : public brls::View {
     ota::Updater *ota_ = nullptr;
     SwitchPerformance *performance_ = nullptr;
     bool performance_mode_ = true;
-    bool show_vip_badge_ = true;
+    ui::VipBadgeMode vip_badge_mode_ = ui::VipBadgeMode::Auto;
     bool auto_ota_ = true;
     bool boot_confirmed_ = false;
     bool auto_ota_started_ = false;

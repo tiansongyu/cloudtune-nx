@@ -672,7 +672,28 @@ void prop_09_vip_badge_invariants() {
               "Adjacent settings rows overlap");
     const auto last = netease::ui::setting(netease::ui::SettingsCount - 1);
     check(last.y + last.h + 7.f < netease::ui::MiniTop, "Last settings row overlaps mini player");
-    std::cout << "PASS PROP_09 (VIP badge): 500 fee classification + 500 badge geometry + settings invariants\n";
+    // 9d. Account VIP status parser across 500 randomized login_status payloads + resolve_vip_badge law.
+    for (int i = 0; i < 500; ++i) {
+        const bool has_profile = rng.coin();
+        const uint64_t uid = has_profile && rng.coin() ? rng.range(1, 999999999ULL) : 0;
+        const uint64_t p_vip = rng.coin() ? rng.range(1, 20) : 0;
+        const uint64_t a_vip = rng.coin() ? rng.range(1, 20) : 0;
+        netease::Json payload = netease::Json::object();
+        netease::Json inner = {{"account", {{"id", uid}, {"vipType", a_vip}}}};
+        if (has_profile) inner["profile"] = {{"userId", uid}, {"vipType", p_vip}};
+        else inner["profile"] = nullptr;
+        payload = rng.coin() ? inner : netease::Json{{"code", 200}, {"data", inner}};
+        const bool got = netease::parse_account_vip(payload);
+        const bool want = has_profile && uid > 0 && (p_vip > 0 || a_vip > 0);
+        check(got == want, "VIP account prop: parse_account_vip mismatch");
+        check(netease::ui::resolve_vip_badge(netease::ui::VipBadgeMode::Auto, got) == !got,
+              "VIP mode prop: Auto must invert account VIP status");
+        check(netease::ui::resolve_vip_badge(netease::ui::VipBadgeMode::AlwaysOn, got),
+              "VIP mode prop: AlwaysOn must always show");
+        check(!netease::ui::resolve_vip_badge(netease::ui::VipBadgeMode::AlwaysOff, got),
+              "VIP mode prop: AlwaysOff must always hide");
+    }
+    std::cout << "PASS PROP_09 (VIP badge): 500 fee + 500 account VIP + 500 badge geometry + settings invariants\n";
 }
 } // namespace
 

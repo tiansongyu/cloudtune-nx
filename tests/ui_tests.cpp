@@ -130,8 +130,14 @@ struct MusicViewTestAccess {
     static void reduced(MusicView &v, bool value) {
         v.reduced_motion_ = value;
     }
-    static bool show_vip_badge(const MusicView &v) {
-        return v.show_vip_badge_;
+    static ui::VipBadgeMode vip_badge_mode(const MusicView &v) {
+        return v.vip_badge_mode_;
+    }
+    static bool vip_badge_visible(const MusicView &v, const Snapshot &s) {
+        return v.vip_badge_visible(s);
+    }
+    static void set_vip_badge_mode(MusicView &v, ui::VipBadgeMode mode) {
+        v.set_vip_badge_mode(mode);
     }
 };
 } // namespace netease
@@ -682,27 +688,50 @@ static void controller_checks(MusicView &v, Model &m, const std::string &assets)
     auto settings = fixture("settings", assets);
     ModelTestAccess::set(m, settings);
     MusicViewTestAccess::sync(v, settings);
-    require(MusicViewTestAccess::show_vip_badge(v),
-            "VIP badge setting must be enabled by default");
-    // Toggle VIP badge off via Settings row 5, verify persistence across reload, then toggle back on.
+    auto vip_settings = settings;
+    vip_settings.account_vip = true;
+    require(MusicViewTestAccess::vip_badge_mode(v) == ui::VipBadgeMode::Auto &&
+                MusicViewTestAccess::vip_badge_visible(v, settings) &&
+                !MusicViewTestAccess::vip_badge_visible(v, vip_settings),
+            "VIP badge must default to Auto (on for non-VIP, off for VIP accounts)");
+    // Activating Settings row 5 opens the native 3-option dropdown.
     MusicViewTestAccess::set_focus(v, 5);
     v.activate();
-    require(!MusicViewTestAccess::show_vip_badge(v) && m.snapshot().notice == "已关闭 VIP 曲目标识",
-            "Activating VIP badge setting must turn it off and report feedback");
+    brls::Application::popActivity(brls::TransitionAnimation::NONE);
+    // Explicitly override AlwaysOff -> persists and hides even for non-VIP accounts.
+    MusicViewTestAccess::set_vip_badge_mode(v, ui::VipBadgeMode::AlwaysOff);
+    require(!MusicViewTestAccess::vip_badge_visible(v, settings) &&
+                !MusicViewTestAccess::vip_badge_visible(v, vip_settings) &&
+                m.snapshot().notice == "VIP 曲目标识已设为始终关闭",
+            "AlwaysOff VIP badge mode must hide badges and report feedback");
     {
         Player reload_player(m.directory());
         MusicView reloaded(m, reload_player);
-        require(!MusicViewTestAccess::show_vip_badge(reloaded),
-                "Disabled VIP badge preference must persist across MusicView reload");
+        require(MusicViewTestAccess::vip_badge_mode(reloaded) == ui::VipBadgeMode::AlwaysOff,
+                "AlwaysOff VIP badge preference must persist across MusicView reload");
     }
-    v.activate();
-    require(MusicViewTestAccess::show_vip_badge(v) && m.snapshot().notice == "已开启 VIP 曲目标识",
-            "Activating VIP badge setting again must re-enable it");
+    // Explicitly override AlwaysOn -> persists and shows even for VIP accounts.
+    MusicViewTestAccess::set_vip_badge_mode(v, ui::VipBadgeMode::AlwaysOn);
+    require(MusicViewTestAccess::vip_badge_visible(v, settings) &&
+                MusicViewTestAccess::vip_badge_visible(v, vip_settings) &&
+                m.snapshot().notice == "VIP 曲目标识已设为始终开启",
+            "AlwaysOn VIP badge mode must show badges even for VIP accounts");
     {
         Player reload_player(m.directory());
         MusicView reloaded(m, reload_player);
-        require(MusicViewTestAccess::show_vip_badge(reloaded),
-                "Re-enabled VIP badge preference must persist across MusicView reload");
+        require(MusicViewTestAccess::vip_badge_mode(reloaded) == ui::VipBadgeMode::AlwaysOn,
+                "AlwaysOn VIP badge preference must persist across MusicView reload");
+    }
+    // Restore Auto -> follows account VIP status again and persists.
+    MusicViewTestAccess::set_vip_badge_mode(v, ui::VipBadgeMode::Auto);
+    require(MusicViewTestAccess::vip_badge_visible(v, settings) &&
+                !MusicViewTestAccess::vip_badge_visible(v, vip_settings),
+            "Auto VIP badge mode must follow account VIP status");
+    {
+        Player reload_player(m.directory());
+        MusicView reloaded(m, reload_player);
+        require(MusicViewTestAccess::vip_badge_mode(reloaded) == ui::VipBadgeMode::Auto,
+                "Auto VIP badge preference must persist across MusicView reload");
     }
     MusicViewTestAccess::set_focus(v, ui::SettingsCount - 1);
     v.navigate(1);

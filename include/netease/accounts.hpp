@@ -8,6 +8,7 @@ namespace netease {
 struct SavedAccount {
     uint64_t user_id = 0;
     std::string nickname;
+    bool vip = false;
 };
 
 // The registry is the committed source of truth. cookies.txt is its compatibility
@@ -25,7 +26,8 @@ class AccountStore {
     uint64_t active_user_id() const { return active_; }
     std::string active_cookies() const;
     bool registered() const { return registered_; }
-    void save(uint64_t id, std::string nickname, std::string cookies, bool activate = true);
+    void save(uint64_t id, std::string nickname, std::string cookies, bool activate = true,
+              bool vip = false);
     void switch_to(uint64_t id);
     void remove(uint64_t id);
     void update_active(std::string cookies);

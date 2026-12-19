@@ -52,6 +52,16 @@ int main() try {
     const auto hidden = title_badge(640.f, 32.f, 8.f, false);
     require(!hidden.show_badge && hidden.title_max_width == 640.f,
             "Disabled VIP badge must leave full title width");
+    static_assert(resolve_vip_badge(VipBadgeMode::Auto, false),
+                  "Auto mode must show VIP badge for non-VIP accounts");
+    static_assert(!resolve_vip_badge(VipBadgeMode::Auto, true),
+                  "Auto mode must hide VIP badge for VIP accounts");
+    static_assert(resolve_vip_badge(VipBadgeMode::AlwaysOn, false) &&
+                      resolve_vip_badge(VipBadgeMode::AlwaysOn, true),
+                  "AlwaysOn mode must show VIP badge regardless of account VIP status");
+    static_assert(!resolve_vip_badge(VipBadgeMode::AlwaysOff, false) &&
+                      !resolve_vip_badge(VipBadgeMode::AlwaysOff, true),
+                  "AlwaysOff mode must hide VIP badge regardless of account VIP status");
     for (const float top : {210.f, 270.f, 292.f}) {
         const int count = list_rows(top);
         const auto last = row(count - 1, top), next = row(count, top);

@@ -108,6 +108,21 @@ std::vector<Media> parse_collections(const nlohmann::json &array, MediaKind kind
     }
     return out;
 }
+bool parse_account_vip(const nlohmann::json &j) {
+    if (!j.is_object()) return false;
+    auto obj = [](const nlohmann::json &root, const char *key) -> const nlohmann::json * {
+        auto it = root.find(key);
+        return it != root.end() && it->is_object() ? &*it : nullptr;
+    };
+    const auto *data = obj(j, "data");
+    const auto *profile = obj(j, "profile");
+    if (!profile && data) profile = obj(*data, "profile");
+    if (!profile || !json_id(*profile, "userId")) return false;
+    if (json_id(*profile, "vipType") > 0) return true;
+    const auto *account = obj(j, "account");
+    if (!account && data) account = obj(*data, "account");
+    return account && json_id(*account, "vipType") > 0;
+}
 std::vector<LyricLine> parse_lrc(const std::string &source) {
     constexpr int64_t kMaxI64 = std::numeric_limits<int64_t>::max();
     constexpr uint64_t kMaxNeg = static_cast<uint64_t>(kMaxI64) + 1ULL;

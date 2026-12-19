@@ -89,9 +89,9 @@ struct ModelTestAccess {
         m.state_.qr_url = "https://example.invalid/qr";
         return {m.qr_generation_, m.account_generation_};
     }
-    static void authorize(Model &m, std::pair<uint64_t, uint64_t> token) {
+    static void authorize(Model &m, std::pair<uint64_t, uint64_t> token, bool vip = false) {
         m.activate_qr(token.first, token.second, 33, "扫码账号",
-                      "# Netscape HTTP Cookie File\n.music.163.com\tTRUE\t/\tTRUE\t0\tMUSIC_U\tsynthetic-qr\n");
+                      "# Netscape HTTP Cookie File\n.music.163.com\tTRUE\t/\tTRUE\t0\tMUSIC_U\tsynthetic-qr\n", vip);
     }
     static void expired_account(Model &m) {
         std::lock_guard<std::mutex> lock(m.mutex_);
@@ -282,11 +282,12 @@ static void account_model_tests(const std::filesystem::path& directory) {
     };
     {
         AccountStore store(directory.string());
-        store.save(11, "甲", jar("synthetic-alice"));
-        store.save(22, "乙", jar("synthetic-bob"), false);
+        store.save(11, "甲", jar("synthetic-alice"), true, false);
+        store.save(22, "乙", jar("synthetic-bob"), false, true);
     }
     Model model(directory.string());
-    require(model.snapshot().user_id == 11 && model.snapshot().accounts.size() == 2,
+    require(model.snapshot().user_id == 11 && !model.snapshot().account_vip &&
+                model.snapshot().accounts.size() == 2,
             "Model did not restore saved active identity offline");
     ModelTestAccess::private_state(model);
     int barriers = 0;
@@ -305,8 +306,9 @@ static void account_model_tests(const std::filesystem::path& directory) {
     gate.release();
     idle(model);
     auto state = model.snapshot();
-    require(!stale_ran && barriers == 1 && state.user_id == 22 && state.nickname == "乙",
-            "Account switch executed stale requests or failed the playback barrier");
+    require(!stale_ran && barriers == 1 && state.user_id == 22 && state.nickname == "乙" &&
+                state.account_vip,
+            "Account switch executed stale requests, lost VIP status, or failed the playback barrier");
     require(state.items.empty() && state.queue.empty() && state.likes.empty() &&
                 state.lyrics.empty() && !state.collection && !state.subscribed &&
                 ModelTestAccess::history_size(model) == 0,
@@ -362,16 +364,16 @@ static void account_model_tests(const std::filesystem::path& directory) {
             "QR cancellation during playback barrier activated a stale account");
     model.set_account_change_callback([&] { ++barriers; });
     token = ModelTestAccess::qr(model);
-    ModelTestAccess::enqueue(model, [&] { ModelTestAccess::authorize(model, token); });
+    ModelTestAccess::enqueue(model, [&] { ModelTestAccess::authorize(model, token, true); });
     idle(model);
-    require(model.snapshot().user_id == 33 && model.snapshot().accounts.size() == 2 &&
-                model.snapshot().qr_key.empty(),
+    require(model.snapshot().user_id == 33 && model.snapshot().account_vip &&
+                model.snapshot().accounts.size() == 2 && model.snapshot().qr_key.empty(),
             "Successful QR authorization was not saved and activated");
     model.remove_account(33);
     idle(model);
-    require(model.snapshot().user_id == 0 && model.snapshot().accounts.size() == 1 &&
-                model.snapshot().queue.empty(),
-            "Removing active account silently selected another identity");
+    require(model.snapshot().user_id == 0 && !model.snapshot().account_vip &&
+                model.snapshot().accounts.size() == 1 && model.snapshot().queue.empty(),
+            "Removing active account silently selected another identity or leaked VIP status");
     model.switch_account(22);
     idle(model);
     ModelTestAccess::expired_account(model);

@@ -78,6 +78,10 @@ inline Rect setting(int row) {
     return {MainLeft, 108.f + row * 57.f, 992, 50};
 }
 constexpr int SettingsCount = 8;
+enum class VipBadgeMode { Auto, AlwaysOn, AlwaysOff };
+constexpr bool resolve_vip_badge(VipBadgeMode mode, bool account_vip) {
+    return mode == VipBadgeMode::AlwaysOn || (mode == VipBadgeMode::Auto && !account_vip);
+}
 struct TitleBadgeLayout {
     float title_max_width;
     bool show_badge;

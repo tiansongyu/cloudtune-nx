@@ -34,7 +34,8 @@ Json read_registry(const std::string &dir) {
             const auto id = account_id(it.at("user_id"));
             const auto &nick = it.at("nickname").get_ref<const std::string &>();
             const auto &ck = it.at("cookies").get_ref<const std::string &>();
-            if (!id || !ids.insert(id).second || nick.size() > 1024 || ck.empty() || ck.size() > 128 * 1024)
+            if (!id || !ids.insert(id).second || nick.size() > 1024 || ck.empty() || ck.size() > 128 * 1024 ||
+                (it.contains("vip") && !it["vip"].is_boolean()))
                 throw std::runtime_error("invalid account");
         }
         if (active && !ids.count(active)) throw std::runtime_error("missing active account");
@@ -60,7 +61,8 @@ AccountStore::AccountStore(std::string directory) : directory_(std::move(directo
     if (reg.is_null()) return;
     active_ = account_id(reg.at("active_user_id"));
     for (const auto &it : reg.at("accounts"))
-        sessions_.push_back({{account_id(it.at("user_id")), it.at("nickname").get<std::string>()},
+        sessions_.push_back({{account_id(it.at("user_id")), it.at("nickname").get<std::string>(),
+                              it.value("vip", false)},
                              it.at("cookies").get<std::string>()});
     registered_ = true;
     const auto committed = active_cookies();
@@ -81,7 +83,10 @@ std::string AccountStore::active_cookies() const { return cookies_for(sessions_,
 void AccountStore::commit(std::vector<Session> sessions, uint64_t active) {
     Json accounts = Json::array();
     for (const auto &s : sessions)
-        accounts.push_back({{"user_id", s.account.user_id}, {"nickname", s.account.nickname}, {"cookies", s.cookies}});
+        accounts.push_back({{"user_id", s.account.user_id},
+                            {"nickname", s.account.nickname},
+                            {"vip", s.account.vip},
+                            {"cookies", s.cookies}});
     const auto serialized = Json{{"version", 1}, {"active_user_id", active}, {"accounts", accounts}}.dump(2) + "\n";
     if (serialized.size() > 7 * 1024 * 1024) throw std::runtime_error("Saved account registry is too large");
     const auto mirror = directory_ + "/cookies.txt", pending = directory_ + "/accounts.json.pending";
@@ -106,12 +111,12 @@ void AccountStore::commit(std::vector<Session> sessions, uint64_t active) {
     sessions_ = std::move(sessions); active_ = active; registered_ = true;
     if (init) clear_pending();
 }
-void AccountStore::save(uint64_t id, std::string nick, std::string cookies, bool activate) {
+void AccountStore::save(uint64_t id, std::string nick, std::string cookies, bool activate, bool vip) {
     if (!id || nick.size() > 1024 || cookies.empty() || cookies.size() > 128 * 1024)
         throw std::runtime_error("Invalid account session");
     auto sessions = sessions_;
     auto it = std::find_if(sessions.begin(), sessions.end(), [id](const Session &s) { return s.account.user_id == id; });
-    Session s{{id, std::move(nick)}, std::move(cookies)};
+    Session s{{id, std::move(nick), vip}, std::move(cookies)};
     if (it == sessions.end()) {
         if (sessions.size() >= 32) throw std::runtime_error("At most 32 accounts can be saved; remove an account first");
         sessions.push_back(std::move(s));

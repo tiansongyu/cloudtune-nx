@@ -24,7 +24,7 @@ struct Snapshot {
     // Changes when content ownership changes, not for artwork or metadata updates.
     uint64_t content_generation = 0;
     MediaKind collection_kind = MediaKind::Playlist;
-    bool subscribed = false, busy = false, more = false, collection = false;
+    bool account_vip = false, subscribed = false, busy = false, more = false, collection = false;
     int search_type = 1, offset = 0, revision = 0;
     std::vector<Media> items, queue;
     std::vector<SavedAccount> accounts;
@@ -54,6 +54,7 @@ class Model {
     void poll_qr();
     void cancel_qr();
     void switch_account(uint64_t user_id);
+    void refresh_account();
     void remove_account(uint64_t user_id);
     // Worker-thread barrier: throw to abort a switch if playback cannot be reset.
     void set_account_change_callback(std::function<void()> callback);
@@ -93,7 +94,7 @@ class Model {
     void reset_account_state();
     void sync_accounts();
     void activate_qr(uint64_t generation, uint64_t account_generation,
-                     uint64_t user_id, std::string nickname, std::string cookies);
+                     uint64_t user_id, std::string nickname, std::string cookies, bool vip = false);
     void restore_queue();
     bool apply_track_metadata(uint64_t queue_generation, const Media &song);
     Json intelligence_arguments(uint64_t current_track_id) const;

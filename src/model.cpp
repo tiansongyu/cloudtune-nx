@@ -181,6 +181,9 @@ void Model::report(std::string msg) { std::lock_guard<std::mutex> l(mutex_); sta
 void Model::start() {
     restore_queue();
     browse(Page::Discover);
+    refresh_account();
+}
+void Model::refresh_account() {
     enqueue("", [this] { try { account(); } catch (...) {} }, false);
 }
 void Model::restore_queue() {
@@ -216,8 +219,9 @@ void Model::account() {
     if (!current_view()) return;
     auto p = profile_of(j);
     auto uid = json_id(p, "userId");
+    const bool vip = parse_account_vip(j);
     if (uid && accounts_) {
-        accounts_->save(uid, json_text(p, "nickname", "网易云用户"), api_->session_cookies());
+        accounts_->save(uid, json_text(p, "nickname", "网易云用户"), api_->session_cookies(), true, vip);
         sync_accounts();
     }
     {
@@ -225,6 +229,8 @@ void Model::account() {
         if (state_.user_id != uid || !uid) state_.likes.clear();
         state_.user_id = uid;
         state_.nickname = json_text(p, "nickname", "未登录");
+        state_.account_vip = vip;
+        ++state_.revision;
     }
     if (uid) try { load_likes(true); } catch (...) {}
 }
@@ -507,7 +513,9 @@ void Model::sync_accounts() {
     state_.accounts = accounts_->list();
     state_.user_id = accounts_->active_user_id();
     state_.nickname = "未登录";
-    for (const auto &e : state_.accounts) if (e.user_id == state_.user_id) state_.nickname = e.nickname;
+    state_.account_vip = false;
+    for (const auto &e : state_.accounts)
+        if (e.user_id == state_.user_id) { state_.nickname = e.nickname; state_.account_vip = e.vip; }
     ++state_.revision;
 }
 void Model::save_current_session() {
@@ -523,6 +531,7 @@ void Model::reset_account_state() {
                          in_settings ? "账号、音质、网络与运行信息" : "扫码登录，在设置中管理多个账号");
     if (!in_settings) state_.page = Page::Account;
     state_.queue.clear(); state_.likes.clear(); state_.lyrics.clear();
+    state_.account_vip = false;
     state_.qr_key.clear(); state_.qr_url.clear(); state_.qr_message.clear();
     state_.search_query.clear(); state_.search_type = 1;
     history_.clear(); artwork_pending_.clear(); artwork_retry_after_.clear();
@@ -564,14 +573,14 @@ void Model::login_qr() {
         }
     }, false);
 }
-void Model::activate_qr(uint64_t gen, uint64_t acc_gen, uint64_t uid, std::string nick, std::string cookies) {
+void Model::activate_qr(uint64_t gen, uint64_t acc_gen, uint64_t uid, std::string nick, std::string cookies, bool vip) {
     if (gen != qr_generation_ || acc_gen != account_generation_ || stopping_) return;
     if (!uid) throw std::runtime_error("扫码授权未返回有效账号，请重新扫码");
     save_current_session();
     if (on_account_change_) on_account_change_();
     std::lock_guard<std::mutex> ql(qr_mutex_);
     if (gen != qr_generation_ || acc_gen != account_generation_ || stopping_) return;
-    accounts_->save(uid, std::move(nick), std::move(cookies));
+    accounts_->save(uid, std::move(nick), std::move(cookies), true, vip);
     api_->adopt_session(accounts_->active_cookies());
     active_account_generation_ = ++account_generation_;
     ++qr_generation_; qr_api_.reset();
@@ -591,8 +600,10 @@ void Model::poll_qr() {
             if (gen != qr_generation_ || acc_gen != account_generation_) return;
             const auto code = json_id(j, "code");
             if (code == 803) {
-                auto p = profile_of(qr_api_->login_status());
-                activate_qr(gen, acc_gen, json_id(p, "userId"), json_text(p, "nickname", "网易云用户"), qr_api_->session_cookies());
+                auto st = qr_api_->login_status();
+                auto p = profile_of(st);
+                activate_qr(gen, acc_gen, json_id(p, "userId"), json_text(p, "nickname", "网易云用户"),
+                            qr_api_->session_cookies(), parse_account_vip(st));
             } else {
                 std::lock_guard<std::mutex> ql(qr_mutex_);
                 if (gen != qr_generation_ || acc_gen != account_generation_) return;

@@ -30,6 +30,7 @@ Media parse_song(const nlohmann::json &song);
 Media parse_collection(const nlohmann::json &item, MediaKind kind);
 std::vector<Media> parse_songs(const nlohmann::json &array);
 std::vector<Media> parse_collections(const nlohmann::json &array, MediaKind kind);
+bool parse_account_vip(const nlohmann::json &login_status);
 std::string duration_text(uint64_t ms);
 std::string json_text(const nlohmann::json &j, const char *key, std::string fallback = {});
 uint64_t json_id(const nlohmann::json &j, const char *key);

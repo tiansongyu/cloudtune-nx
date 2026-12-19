@@ -22,6 +22,15 @@ int main() {
     auto pl = parse_collection(nlohmann::json{{"id", 100}, {"name", "歌单"}}, MediaKind::Playlist);
     pl.fee = 1;
     assert(!pl.is_vip());
+    assert(!parse_account_vip(nlohmann::json::parse(R"({"code":200,"account":null,"profile":null})")));
+    assert(!parse_account_vip(nlohmann::json::parse(
+        R"({"code":200,"account":{"id":1,"vipType":0},"profile":{"userId":1,"vipType":0}})")));
+    assert(parse_account_vip(nlohmann::json::parse(
+        R"({"code":200,"account":{"id":1,"vipType":11},"profile":{"userId":1,"vipType":11}})")));
+    assert(parse_account_vip(nlohmann::json::parse(
+        R"({"code":200,"data":{"account":{"id":2,"vipType":10},"profile":{"userId":2,"vipType":0}}})")));
+    assert(!parse_account_vip(nlohmann::json::parse(
+        R"({"code":200,"account":{"id":1,"vipType":11},"profile":null})")));
     auto lyrics =
         parse_lrc("[offset:-100]\n[00:01.50][00:03.2]重复\n[00:02.000]第二句\n[ti:标题]\n");
     assert(lyrics.size() == 3 && lyrics[0].time_ms == 1400 && lyrics[1].time_ms == 1900 &&

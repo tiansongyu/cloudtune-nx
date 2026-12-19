@@ -74,6 +74,16 @@ template <size_t N> std::string status_text(const char (&v)[N]) {
 bool airplay_source(const NcmPlaybackStatus &s) {
     return !s.track_id && s.state != NcmPlayback_Stopped && status_text(s.message).rfind("AirPlay ", 0) == 0;
 }
+const char *vip_mode_id(ui::VipBadgeMode mode) {
+    return mode == ui::VipBadgeMode::AlwaysOn  ? "on"
+         : mode == ui::VipBadgeMode::AlwaysOff ? "off"
+                                               : "auto";
+}
+ui::VipBadgeMode parse_vip_mode(const std::string &id) {
+    if (id == "on") return ui::VipBadgeMode::AlwaysOn;
+    if (id == "off") return ui::VipBadgeMode::AlwaysOff;
+    return ui::VipBadgeMode::Auto;
+}
 const Media *current_track(const Snapshot &s, const NcmPlaybackStatus &p) {
     if (!airplay_source(p))
         for (const auto &m : s.queue) if (m.id == p.track_id) return &m;
@@ -205,8 +215,8 @@ MusicView::MusicView(Model &m, Player &p, ota::Updater *updater, SwitchPerforman
                     safe_scale_ = std::clamp(it->get<float>(), .9f, 1.f);
                 if (auto it = prefs.find("performance_mode"); it != prefs.end() && it->is_boolean())
                     performance_mode_ = it->get<bool>();
-                if (auto it = prefs.find("show_vip_badge"); it != prefs.end() && it->is_boolean())
-                    show_vip_badge_ = it->get<bool>();
+                if (auto it = prefs.find("vip_badge_mode"); it != prefs.end() && it->is_string())
+                    vip_badge_mode_ = parse_vip_mode(it->get<std::string>());
             }
         }
     } catch (...) {}
@@ -519,13 +529,22 @@ bool MusicView::save_preferences() {
             Json{{"reduced_motion", reduced_motion_},
                  {"safe_scale", safe_scale_},
                  {"performance_mode", performance_mode_},
-                 {"show_vip_badge", show_vip_badge_}}.dump(2));
+                 {"vip_badge_mode", vip_mode_id(vip_badge_mode_)}}.dump(2));
         model_.report("界面偏好已保存");
         return true;
     } catch (...) {
         model_.report("界面偏好保存失败，本次仍然生效");
         return false;
     }
+}
+void MusicView::set_vip_badge_mode(ui::VipBadgeMode mode) {
+    vip_badge_mode_ = mode;
+    if (!save_preferences()) return;
+    const bool acct_vip = model_.snapshot().account_vip;
+    model_.report(mode == ui::VipBadgeMode::AlwaysOn  ? "VIP 曲目标识已设为始终开启"
+                : mode == ui::VipBadgeMode::AlwaysOff ? "VIP 曲目标识已设为始终关闭"
+                : acct_vip                            ? "VIP 曲目标识：自动（当前会员账号已关闭）"
+                                                      : "VIP 曲目标识：自动（当前非会员已开启）");
 }
 void MusicView::display_options() {
     std::vector<std::string> vals{reduced_motion_ ? "减少动态效果：已开启" : "减少动态效果：已关闭",
@@ -661,7 +680,7 @@ void MusicView::account_actions(uint64_t uid) {
     auto *d = new MusicDialog(nick + "\nID " + std::to_string(uid) +
         (s.user_id == uid ? "\n当前正在使用此账号" : "\n切换后使用该账号的音乐资料库"), reduced_motion_);
     if (s.user_id != uid)
-        d->addButton("切换账号", [this, uid] { model_.switch_account(uid); selection_ = scroll_ = 0; });
+        d->addButton("切换账号", [this, uid] { model_.switch_account(uid); model_.refresh_account(); selection_ = scroll_ = 0; });
     d->addButton("移除此账号", [this, uid, nick] {
         auto *c = new MusicDialog("从此设备移除「" + nick + "」的登录信息？\n再次使用时需要重新扫码登录。", reduced_motion_);
         c->addButton("取消", [] {});
@@ -700,9 +719,14 @@ void MusicView::activate() {
         else if (selection_ == AirplaySetting) airplay_tools();
         else if (selection_ == PerformanceSetting) performance_tools();
         else if (selection_ == VipBadgeSetting) {
-            show_vip_badge_ = !show_vip_badge_;
-            if (save_preferences())
-                model_.report(show_vip_badge_ ? "已开启 VIP 曲目标识" : "已关闭 VIP 曲目标识");
+            options("VIP 曲目标识 · 会员默认关闭，非会员默认开启",
+                    {"自动（会员关闭 · 非会员开启）", "始终开启", "始终关闭"},
+                    [this](int i) {
+                        set_vip_badge_mode(i == 1 ? ui::VipBadgeMode::AlwaysOn
+                                         : i == 2 ? ui::VipBadgeMode::AlwaysOff
+                                                  : ui::VipBadgeMode::Auto);
+                    },
+                    static_cast<int>(vip_badge_mode_));
         }
         else if (selection_ == StopSetting)
             options("播放控制", {"取消", "停止播放并清空当前音频"}, [this](int i) { if (i == 1) player_.command(NcmCommand_Stop); });
@@ -1265,7 +1289,7 @@ void MusicView::paint_list(NVGcontext *v, const Snapshot &s) {
                     text(v, 262, r.y + 30, 12, kSubtle, std::to_string(i + 1), 34);
                 }
                 cover(v, s, m.cover, 300, r.y + 4, 42, 7);
-                const auto badge = ui::title_badge(640.f, 32.f, 8.f, show_vip_badge_ && m.is_vip());
+                const auto badge = ui::title_badge(640.f, 32.f, 8.f, vip_badge_visible(s) && m.is_vip());
                 const float title_w = text(v, 358, r.y + 23, 16, playing ? kSelText : kWhite, m.title, badge.title_max_width);
                 if (badge.show_badge)
                     vip_badge(v, ui::badge_left(358.f, title_w, badge.title_max_width, 8.f), r.y + 9.f);
@@ -1292,7 +1316,7 @@ void MusicView::paint_player(NVGcontext *v, const Snapshot &s, bool full) {
     if (inc && artist.empty()) artist = "局域网无损音频接收";
     const auto *cur = current_track(s, playback_);
     const std::string art = cur ? cur->cover : std::string{};
-    const bool cur_vip = show_vip_badge_ && cur && cur->is_vip();
+    const bool cur_vip = vip_badge_visible(s) && cur && cur->is_vip();
     if (full) {
         // Subtle Acoustic Room Glow — whisper-soft album wash + dual studio lighting
         if (const int tex = cover_texture(v, s, art); tex > 0) {
@@ -1515,8 +1539,12 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
     const std::string perf_desc = performance_
         ? performance_->summary_text()
         : (performance_mode_ ? "已开启 · 桌面预览（Switch 完整应用模式自动加速）" : "已关闭 · 标准功耗");
-    const std::string vip_desc = show_vip_badge_ ? "已开启 · 会员专属曲目显示 VIP 标签（默认）"
-                                                 : "已关闭 · 隐藏曲目 VIP 标签";
+    const bool vip_visible = vip_badge_visible(s);
+    const std::string vip_desc =
+        vip_badge_mode_ == ui::VipBadgeMode::AlwaysOn  ? "已开启 · 始终显示 VIP 标签"
+      : vip_badge_mode_ == ui::VipBadgeMode::AlwaysOff ? "已关闭 · 始终隐藏 VIP 标签"
+      : s.account_vip                                  ? "自动 · 当前关闭（会员账号默认）"
+                                                       : "自动 · 当前开启（非会员默认）";
     const std::string desc[SettingsCount] = {
         s.nickname + " · 已保存 " + std::to_string(s.accounts.size()) + " 个账号",
         quality_name(s.quality), s.proxy.empty() ? "直连" : s.proxy, tool, perf_desc, vip_desc,
@@ -1533,7 +1561,7 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
         const bool active_perf = i == PerformanceSetting && performance_ && perf_state.any_boost_active();
         const bool restricted_perf = i == PerformanceSetting && performance_ && perf_state.is_switch &&
                                      !perf_state.application_mode;
-        const bool active_vip = i == VipBadgeSetting && show_vip_badge_;
+        const bool active_vip = i == VipBadgeSetting && vip_visible;
         const bool show_dot = active_airplay || active_perf || restricted_perf || active_vip;
         if (show_dot)
             circle(v, 266, r.y + 25, 4.f, (restricted_perf || active_vip) ? kAmber : kMint);
