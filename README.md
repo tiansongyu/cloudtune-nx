@@ -12,7 +12,7 @@
 
 | 模块 | 安装路径 | 说明 |
 | --- | --- | --- |
-| **主应用** | `switch/CloudTune/CloudTune.nro` | Obsidian Acoustic 界面、扫码登录/多账号、歌单/FM/搜索/云盘、MP3/AAC/FLAC 播放 |
+| **主应用** | `switch/CloudTune/CloudTune.nro` | Obsidian Acoustic 界面、扫码登录/多账号、歌单/FM/搜索/云盘、VIP 曲目标识（设置可开关）、MP3/AAC/FLAC 播放 |
 | **后台服务** | `atmosphere/contents/42000000004E434D/exefs.nsp` | 独立音频引擎与 AirPlay 1 接收，退出主应用或进入游戏后不中断播放 |
 | **游戏覆盖层** | `switch/.overlays/CloudTune.ovl` | Tesla / Ultrahand 快捷面板，游戏内查看播放状态、切歌、调音、切换循环 |
 | **性能提升模式** | 默认开启（设置页可开关） | 完整应用模式自动启用 CPU 1785 MHz 加速 + WLAN 优先；切回 HOME 或退出自动回落标准功耗 |

@@ -62,6 +62,7 @@ Media parse_song(const nlohmann::json &source) {
     m.title = json_text(s, "name", json_text(source, "songName", "未知歌曲"));
     m.duration_ms = bounded_count(json_id(s, "dt"));
     if (!m.duration_ms) m.duration_ms = bounded_count(json_id(s, "duration"));
+    m.fee = bounded_count(json_id(s, "fee"));
     if (s.contains("ar")) m.artist = artists(s["ar"]);
     else if (s.contains("artists")) m.artist = artists(s["artists"]);
     if (m.artist.empty()) m.artist = json_text(source, "artist", "未知艺术家");

@@ -598,6 +598,82 @@ void prop_08_airplay_and_crypto() {
     }
     std::cout << "PASS PROP_08 (9807b4a, 78c4bfd, b856ecd, 0cfd3a4): UDP halving, mDNS noexcept, 230 crypto trials\n";
 }
+
+// PROP_09 (VIP badge): VIP fee classification law, title-badge non-overlap bounds, and settings geometry.
+void prop_09_vip_badge_invariants() {
+    Rng rng(0x00000001564950ULL);
+    // 9a. Song fee parsing & VIP-exclusive classification across 500 randomized JSON shapes.
+    static constexpr uint32_t kCommonFees[] = {0, 1, 4, 8, 16};
+    for (int i = 0; i < 500; ++i) {
+        const uint64_t id = rng.range(1, 999999999ULL);
+        const int shape = static_cast<int>(rng.range(0, 2)); // 0=direct, 1=simpleSong, 2=mainSong
+        const int fee_mode = static_cast<int>(rng.range(0, 6));
+        netease::Json inner{{"id", id}, {"name", "Track_" + std::to_string(i)}};
+        bool expect_vip = false;
+        if (fee_mode == 0) {
+            const uint32_t f = kCommonFees[rng.range(0, std::size(kCommonFees) - 1)];
+            inner["fee"] = f;
+            expect_vip = (f == 1);
+        } else if (fee_mode == 1) {
+            const uint64_t f = rng.next();
+            inner["fee"] = f;
+            expect_vip = (f == 1);
+        } else if (fee_mode == 2) {
+            const int64_t neg = -static_cast<int64_t>(rng.range(1, 100));
+            inner["fee"] = neg;
+        } else if (fee_mode == 3) {
+            const bool one = rng.coin();
+            inner["fee"] = one ? "1" : "8";
+            expect_vip = one;
+        } else if (fee_mode == 4) {
+            inner["fee"] = nullptr;
+        } else if (fee_mode == 5) {
+            inner["fee"] = "vip";
+        } // fee_mode == 6 omits fee
+        netease::Json doc = shape == 0 ? inner
+                          : shape == 1 ? netease::Json{{"songId", id}, {"simpleSong", inner}}
+                                       : netease::Json{{"mainSong", inner}};
+        const auto song = netease::parse_song(doc);
+        check(song.id == id, "VIP prop: song id mismatch");
+        check(song.is_vip() == expect_vip, "VIP prop: is_vip violated fee==1 law");
+        // Non-song kinds must never report is_vip(), regardless of fee.
+        for (auto kind : {netease::MediaKind::Playlist, netease::MediaKind::Album,
+                          netease::MediaKind::Artist, netease::MediaKind::Radio,
+                          netease::MediaKind::Action}) {
+            netease::Media non_song = song;
+            non_song.kind = kind;
+            non_song.fee = 1;
+            check(!non_song.is_vip(), "VIP prop: non-song Media reported is_vip()");
+        }
+    }
+    // 9b. Title + VIP badge layout non-overlap law across 500 randomized geometries.
+    for (int i = 0; i < 500; ++i) {
+        const float x = static_cast<float>(rng.range(0, 800));
+        const float max_w = static_cast<float>(rng.range(0, 900));
+        const float badge_w = static_cast<float>(rng.range(16, 64));
+        const float gap = static_cast<float>(rng.range(2, 20));
+        const bool show = rng.coin();
+        const auto layout = netease::ui::title_badge(max_w, badge_w, gap, show);
+        if (!show || max_w <= badge_w + gap) {
+            check(!layout.show_badge, "VIP layout: badge shown despite !show or insufficient width");
+            check(layout.title_max_width == std::max(0.f, max_w), "VIP layout: wrong fallback title width");
+        } else {
+            check(layout.show_badge && layout.title_max_width > 0.f, "VIP layout: expected visible badge");
+            const float drawn_w = static_cast<float>(rng.range(0, 1200)) - 50.f;
+            const float bx = netease::ui::badge_left(x, drawn_w, layout.title_max_width, gap);
+            check(bx >= x + gap - 0.01f, "VIP layout: badge placed before title origin");
+            check(bx + badge_w <= x + max_w + 0.01f, "VIP layout: badge overflowed title column");
+        }
+    }
+    // 9c. All SettingsCount rows clear subtitle, do not overlap, and clear MiniTop + focus ring.
+    check(netease::ui::setting(0).y > 96.f, "Settings row 0 overlaps subtitle");
+    for (int r = 0; r < netease::ui::SettingsCount - 1; ++r)
+        check(netease::ui::setting(r).y + netease::ui::setting(r).h < netease::ui::setting(r + 1).y,
+              "Adjacent settings rows overlap");
+    const auto last = netease::ui::setting(netease::ui::SettingsCount - 1);
+    check(last.y + last.h + 7.f < netease::ui::MiniTop, "Last settings row overlaps mini player");
+    std::cout << "PASS PROP_09 (VIP badge): 500 fee classification + 500 badge geometry + settings invariants\n";
+}
 } // namespace
 
 int main() {
@@ -610,6 +686,7 @@ int main() {
         prop_06_ui_layout_and_vinyl();
         prop_07_model_and_queue_fuzz();
         prop_08_airplay_and_crypto();
+        prop_09_vip_badge_invariants();
         std::cout << "ALL property-core checks passed!\n";
         return 0;
     } catch (const std::exception &e) {

@@ -199,7 +199,8 @@ bool Model::apply_track_metadata(uint64_t generation, const Media &song) {
         bool hit = false;
         for (auto &it : list)
             if (it.id == song.id) {
-                it.title = song.title; it.artist = song.artist; it.album = song.album; it.cover = song.cover;
+                it.title = song.title; it.artist = song.artist; it.album = song.album;
+                it.cover = song.cover; it.fee = song.fee;
                 hit = true;
             }
         return hit;

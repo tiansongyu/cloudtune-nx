@@ -193,10 +193,12 @@ static void queue_recovery_tests(const std::filesystem::path &directory) {
         details.artist = "Complete artist";
         details.album = "Complete album";
         details.cover = "https://example.invalid/artwork.jpg";
+        details.fee = 1;
         require(ModelTestAccess::apply_metadata(model, generation, details),
                 "Current metadata was not applied");
         state = model.snapshot();
-        require(state.queue[0].cover == details.cover && state.queue[0].duration_ms == 45000 &&
+        require(state.queue[0].cover == details.cover && state.queue[0].fee == 1 &&
+                    state.queue[0].is_vip() && state.queue[0].duration_ms == 45000 &&
                     state.queue[0].url == "https://example.invalid/preview.mp3" &&
                     state.page == Page::Account && state.items.empty(),
                 "Metadata hydration changed stream timing, URL, or the current page");

@@ -130,6 +130,9 @@ struct MusicViewTestAccess {
     static void reduced(MusicView &v, bool value) {
         v.reduced_motion_ = value;
     }
+    static bool show_vip_badge(const MusicView &v) {
+        return v.show_vip_badge_;
+    }
 };
 } // namespace netease
 using namespace netease;
@@ -170,6 +173,8 @@ static Snapshot fixture(const std::string &scene, const std::string &assets) {
         m.album = "Slow Tides";
         m.cover = "fixture://cover/" + std::to_string(i % 4);
         m.duration_ms = 272000 + i * 12000;
+        static constexpr uint32_t kFees[] = {1, 0, 8, 1, 4, 0, 1, 8};
+        m.fee = kFees[i % 8];
         s.queue.push_back(m);
     }
     s.lyrics = {{0, "放慢脚步，等一阵晚风"},
@@ -677,12 +682,35 @@ static void controller_checks(MusicView &v, Model &m, const std::string &assets)
     auto settings = fixture("settings", assets);
     ModelTestAccess::set(m, settings);
     MusicViewTestAccess::sync(v, settings);
-    MusicViewTestAccess::set_focus(v, 6);
+    require(MusicViewTestAccess::show_vip_badge(v),
+            "VIP badge setting must be enabled by default");
+    // Toggle VIP badge off via Settings row 5, verify persistence across reload, then toggle back on.
+    MusicViewTestAccess::set_focus(v, 5);
+    v.activate();
+    require(!MusicViewTestAccess::show_vip_badge(v) && m.snapshot().notice == "已关闭 VIP 曲目标识",
+            "Activating VIP badge setting must turn it off and report feedback");
+    {
+        Player reload_player(m.directory());
+        MusicView reloaded(m, reload_player);
+        require(!MusicViewTestAccess::show_vip_badge(reloaded),
+                "Disabled VIP badge preference must persist across MusicView reload");
+    }
+    v.activate();
+    require(MusicViewTestAccess::show_vip_badge(v) && m.snapshot().notice == "已开启 VIP 曲目标识",
+            "Activating VIP badge setting again must re-enable it");
+    {
+        Player reload_player(m.directory());
+        MusicView reloaded(m, reload_player);
+        require(MusicViewTestAccess::show_vip_badge(reloaded),
+                "Re-enabled VIP badge preference must persist across MusicView reload");
+    }
+    MusicViewTestAccess::set_focus(v, ui::SettingsCount - 1);
     v.navigate(1);
     require(MusicViewTestAccess::region(v) == ui::Region::Playback,
             "Bottom settings must reach transport");
     v.navigate(-1);
-    require(MusicViewTestAccess::selected(v) == 6, "Transport up must restore selected setting");
+    require(MusicViewTestAccess::selected(v) == ui::SettingsCount - 1,
+            "Transport up must restore selected setting");
     MusicViewTestAccess::tap(v, 1100, 622); // Volume is a native modal.
     brls::Application::popActivity(brls::TransitionAnimation::NONE);
     // Main-screen mini-player volume controls (- / + tap, 0..150% clamp, mute toggle).

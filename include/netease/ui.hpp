@@ -31,7 +31,7 @@ class MusicView : public brls::View {
     void back();
     void confirm_exit();
     void display_options();
-    void save_preferences();
+    bool save_preferences();
     void remember(const Snapshot &);
     void reconcile(const Snapshot &);
     void reset_content();
@@ -73,14 +73,15 @@ class MusicView : public brls::View {
     void begin_artwork_frame(NVGcontext *);
     int cover_texture(NVGcontext *, const Snapshot &, const std::string &);
     void vinyl(NVGcontext *, const Snapshot &, float, float, float);
-    void text(NVGcontext *, float, float, float, NVGcolor, const std::string &,
-              float max_width = 1000);
+    float text(NVGcontext *, float, float, float, NVGcolor, const std::string &,
+               float max_width = 1000);
     void button(NVGcontext *, float, float, float, const std::string &, bool selected = false);
     Model &model_;
     Player &player_;
     ota::Updater *ota_ = nullptr;
     SwitchPerformance *performance_ = nullptr;
     bool performance_mode_ = true;
+    bool show_vip_badge_ = true;
     bool auto_ota_ = true;
     bool boot_confirmed_ = false;
     bool auto_ota_started_ = false;

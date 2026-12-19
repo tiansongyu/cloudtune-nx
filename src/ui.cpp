@@ -33,10 +33,12 @@ enum SettingRow {
     ProxySetting,
     AirplaySetting,
     PerformanceSetting,
+    VipBadgeSetting,
     StopSetting,
     ExitSetting,
     SettingsCount
 };
+static_assert(SettingsCount == ui::SettingsCount, "Settings row count must match ui::SettingsCount");
 constexpr int kNavOrder[] = {0, 1, 2, 3, 4, 5, 7, 6};
 constexpr float kNavTop[] = {131, 179, 227, 299, 347, 395, 473, 525};
 constexpr float kFullTurn = 6.2831853f, kVinylPeriodSeconds = 20.f;
@@ -72,10 +74,14 @@ template <size_t N> std::string status_text(const char (&v)[N]) {
 bool airplay_source(const NcmPlaybackStatus &s) {
     return !s.track_id && s.state != NcmPlayback_Stopped && status_text(s.message).rfind("AirPlay ", 0) == 0;
 }
-std::string track_artwork(const Snapshot &s, const NcmPlaybackStatus &p) {
+const Media *current_track(const Snapshot &s, const NcmPlaybackStatus &p) {
     if (!airplay_source(p))
-        for (const auto &m : s.queue) if (m.id == p.track_id) return m.cover;
-    return {};
+        for (const auto &m : s.queue) if (m.id == p.track_id) return &m;
+    return nullptr;
+}
+std::string track_artwork(const Snapshot &s, const NcmPlaybackStatus &p) {
+    const auto *track = current_track(s, p);
+    return track ? track->cover : std::string{};
 }
 void rect(NVGcontext *v, float x, float y, float w, float h, NVGcolor c, float r = 0) {
     nvgBeginPath(v); if (r) nvgRoundedRect(v, x, y, w, h, r); else nvgRect(v, x, y, w, h);
@@ -90,6 +96,17 @@ void stroke_rect(NVGcontext *v, float x, float y, float w, float h, float r, NVG
 void glass_panel(NVGcontext *v, float x, float y, float w, float h, float r, NVGcolor fill, NVGcolor rim = kHairline) {
     rect(v, x, y, w, h, fill, r);
     stroke_rect(v, x, y, w, h, r, rim, 1.f);
+}
+void vip_badge(NVGcontext *v, float x, float y, float w = 32.f, float h = 16.f, float sz = 10.f) {
+    const float r = std::max(3.f, h * .25f);
+    glass_panel(v, x, y, w, h, r, nvgRGBA(255, 184, 77, 34), nvgRGBA(255, 184, 77, 138));
+    nvgSave(v);
+    nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
+    nvgFontSize(v, sz);
+    nvgTextAlign(v, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+    nvgFillColor(v, kAmber);
+    nvgText(v, x + w * .5f, y + h * .5f + .5f, "VIP", nullptr);
+    nvgRestore(v);
 }
 void soft_shadow(NVGcontext *v, float x, float y, float w, float h, float r, float blur = 22.f, unsigned char alpha = 120) {
     nvgBeginPath(v);
@@ -181,9 +198,16 @@ MusicView::MusicView(Model &m, Player &p, ota::Updater *updater, SwitchPerforman
     try {
         if (const auto raw = storage::read_file(model_.directory() + "/ui.json"); !raw.empty()) {
             const auto prefs = Json::parse(raw);
-            reduced_motion_ = prefs.value("reduced_motion", false);
-            safe_scale_ = std::clamp(prefs.value("safe_scale", 1.f), .9f, 1.f);
-            performance_mode_ = prefs.value("performance_mode", true);
+            if (prefs.is_object()) {
+                if (auto it = prefs.find("reduced_motion"); it != prefs.end() && it->is_boolean())
+                    reduced_motion_ = it->get<bool>();
+                if (auto it = prefs.find("safe_scale"); it != prefs.end() && it->is_number())
+                    safe_scale_ = std::clamp(it->get<float>(), .9f, 1.f);
+                if (auto it = prefs.find("performance_mode"); it != prefs.end() && it->is_boolean())
+                    performance_mode_ = it->get<bool>();
+                if (auto it = prefs.find("show_vip_badge"); it != prefs.end() && it->is_boolean())
+                    show_vip_badge_ = it->get<bool>();
+            }
         }
     } catch (...) {}
     if (performance_)
@@ -417,11 +441,12 @@ void MusicView::ota_tools() {
     d->addButton("返回", [] {});
     d->open();
 }
-void MusicView::text(NVGcontext *v, float x, float y, float sz, NVGcolor c, const std::string &s, float w) {
+float MusicView::text(NVGcontext *v, float x, float y, float sz, NVGcolor c, const std::string &s, float w) {
     nvgSave(v); nvgIntersectScissor(v, x, y - sz, w, sz * 1.7f);
     nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
     nvgFontSize(v, sz); nvgTextAlign(v, NVG_ALIGN_LEFT | NVG_ALIGN_BASELINE); nvgFillColor(v, c);
-    if (nvgTextBounds(v, 0, 0, s.c_str(), nullptr, nullptr) <= w) {
+    float drawn_w = nvgTextBounds(v, 0, 0, s.c_str(), nullptr, nullptr);
+    if (drawn_w <= w) {
         nvgText(v, x, y, s.c_str(), nullptr);
     } else {
         std::vector<size_t> b{0}; b.reserve(s.size() + 1);
@@ -430,15 +455,19 @@ void MusicView::text(NVGcontext *v, float x, float y, float sz, NVGcolor c, cons
         b.push_back(s.size());
         size_t lo = 0, hi = b.size() - 1;
         std::string trial; trial.reserve(s.size() + 4);
+        float best_w = 0.f;
         while (lo < hi) {
             const size_t mid = (lo + hi + 1) / 2;
             trial.assign(s, 0, b[mid]); trial += "…";
-            if (nvgTextBounds(v, 0, 0, trial.c_str(), nullptr, nullptr) <= w) lo = mid; else hi = mid - 1;
+            const float tw = nvgTextBounds(v, 0, 0, trial.c_str(), nullptr, nullptr);
+            if (tw <= w) { lo = mid; best_w = tw; } else hi = mid - 1;
         }
         trial.assign(s, 0, b[lo]); trial += "…";
+        drawn_w = lo ? best_w : nvgTextBounds(v, 0, 0, trial.c_str(), nullptr, nullptr);
         nvgText(v, x, y, trial.c_str(), nullptr);
     }
     nvgRestore(v);
+    return std::clamp(drawn_w, 0.f, std::max(0.f, w));
 }
 void MusicView::button(NVGcontext *v, float x, float y, float w, const std::string &title, bool selected) {
     const float h = 44.f, r = 11.f;
@@ -484,14 +513,19 @@ void MusicView::confirm_exit() {
             {"继续听歌", player_.background() ? "退出应用（后台服务保持运行）" : "退出应用（停止前台播放）"},
             [](int i) { if (i == 1) brls::Application::quit(); });
 }
-void MusicView::save_preferences() {
+bool MusicView::save_preferences() {
     try {
         storage::write_file(model_.directory() + "/ui.json",
             Json{{"reduced_motion", reduced_motion_},
                  {"safe_scale", safe_scale_},
-                 {"performance_mode", performance_mode_}}.dump(2));
+                 {"performance_mode", performance_mode_},
+                 {"show_vip_badge", show_vip_badge_}}.dump(2));
         model_.report("界面偏好已保存");
-    } catch (...) { model_.report("界面偏好保存失败，本次仍然生效"); }
+        return true;
+    } catch (...) {
+        model_.report("界面偏好保存失败，本次仍然生效");
+        return false;
+    }
 }
 void MusicView::display_options() {
     std::vector<std::string> vals{reduced_motion_ ? "减少动态效果：已开启" : "减少动态效果：已关闭",
@@ -665,6 +699,11 @@ void MusicView::activate() {
                                                             "HTTP / SOCKS5 代理", "留空使用直连", 200, s.proxy);
         else if (selection_ == AirplaySetting) airplay_tools();
         else if (selection_ == PerformanceSetting) performance_tools();
+        else if (selection_ == VipBadgeSetting) {
+            show_vip_badge_ = !show_vip_badge_;
+            if (save_preferences())
+                model_.report(show_vip_badge_ ? "已开启 VIP 曲目标识" : "已关闭 VIP 曲目标识");
+        }
         else if (selection_ == StopSetting)
             options("播放控制", {"取消", "停止播放并清空当前音频"}, [this](int i) { if (i == 1) player_.command(NcmCommand_Stop); });
         else if (selection_ == ExitSetting) confirm_exit();
@@ -1226,7 +1265,10 @@ void MusicView::paint_list(NVGcontext *v, const Snapshot &s) {
                     text(v, 262, r.y + 30, 12, kSubtle, std::to_string(i + 1), 34);
                 }
                 cover(v, s, m.cover, 300, r.y + 4, 42, 7);
-                text(v, 358, r.y + 23, 16, playing ? kSelText : kWhite, m.title, 640);
+                const auto badge = ui::title_badge(640.f, 32.f, 8.f, show_vip_badge_ && m.is_vip());
+                const float title_w = text(v, 358, r.y + 23, 16, playing ? kSelText : kWhite, m.title, badge.title_max_width);
+                if (badge.show_badge)
+                    vip_badge(v, ui::badge_left(358.f, title_w, badge.title_max_width, 8.f), r.y + 9.f);
                 text(v, 358, r.y + 43, 12, kMuted, m.artist + (m.album.empty() ? "" : " · " + m.album), 640);
                 if (s.likes.count(m.id)) text(v, 1078, r.y + 32, 17, kRed, "♥", 36);
                 text(v, 1154, r.y + 30, 13, kSubtle, duration_text(m.duration_ms), 72);
@@ -1248,7 +1290,9 @@ void MusicView::paint_player(NVGcontext *v, const Snapshot &s, bool full) {
     std::string artist = has ? status_text(playback_.artist) : "选择一首喜欢的曲目开始聆听";
     if (inc && title.empty()) title = "AirPlay";
     if (inc && artist.empty()) artist = "局域网无损音频接收";
-    const auto art = track_artwork(s, playback_);
+    const auto *cur = current_track(s, playback_);
+    const std::string art = cur ? cur->cover : std::string{};
+    const bool cur_vip = show_vip_badge_ && cur && cur->is_vip();
     if (full) {
         // Subtle Acoustic Room Glow — whisper-soft album wash + dual studio lighting
         if (const int tex = cover_texture(v, s, art); tex > 0) {
@@ -1274,7 +1318,10 @@ void MusicView::paint_player(NVGcontext *v, const Snapshot &s, bool full) {
         vinyl(v, s, 289, 332, 204);
         // Track Metadata
         text(v, 641, 118, 12, kSelText, inc ? "AIRPLAY" : "正在播放", 540);
-        text(v, 641, 166, 36, kWhite, title, 560);
+        const auto full_badge = ui::title_badge(560.f, 38.f, 10.f, cur_vip);
+        const float full_title_w = text(v, 641, 166, 36, kWhite, title, full_badge.title_max_width);
+        if (full_badge.show_badge)
+            vip_badge(v, ui::badge_left(641.f, full_title_w, full_badge.title_max_width, 10.f), 144.f, 38.f, 20.f, 11.f);
         text(v, 643, 200, 16, kMuted, artist, 553);
         // Apple Music-Style Spatial Lyrics
         if (inc) {
@@ -1316,7 +1363,10 @@ void MusicView::paint_player(NVGcontext *v, const Snapshot &s, bool full) {
         soft_shadow(v, 32, 595, 52, 52, 8, 12.f, 110);
         if (fade < 1) cover(v, s, previous_artwork_, 32, 595, 52, 8);
         nvgSave(v); nvgGlobalAlpha(v, fade); cover(v, s, art, 32, 595, 52, 8); nvgRestore(v);
-        text(v, 101, 617, 16, kWhite, title, 295);
+        const auto mini_badge = ui::title_badge(295.f, 32.f, 7.f, cur_vip);
+        const float mini_title_w = text(v, 101, 617, 16, kWhite, title, mini_badge.title_max_width);
+        if (mini_badge.show_badge)
+            vip_badge(v, ui::badge_left(101.f, mini_title_w, mini_badge.title_max_width, 7.f), 603.f);
         text(v, 101, 639, 13, kMuted, artist, 295);
     }
     const auto prev = ui::transport(1, full), play = ui::transport(2, full), next = ui::transport(3, full);
@@ -1459,15 +1509,17 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
         text(v, 344, 62, 13, kSubtle, ota_line, 676);
     }
     static constexpr const char *kNames[SettingsCount] = {
-        "账号管理", "播放音质", "网络代理", "AirPlay 1 接收", "性能提升模式", "停止播放", "退出应用"};
+        "账号管理", "播放音质", "网络代理", "AirPlay 1 接收", "性能提升模式", "VIP 曲目标识", "停止播放", "退出应用"};
     std::string tool = airplay_state(airplay_);
     if (const auto nm = status_text(airplay_.name); !nm.empty()) tool += " · " + nm;
     const std::string perf_desc = performance_
         ? performance_->summary_text()
         : (performance_mode_ ? "已开启 · 桌面预览（Switch 完整应用模式自动加速）" : "已关闭 · 标准功耗");
+    const std::string vip_desc = show_vip_badge_ ? "已开启 · 会员专属曲目显示 VIP 标签（默认）"
+                                                 : "已关闭 · 隐藏曲目 VIP 标签";
     const std::string desc[SettingsCount] = {
         s.nickname + " · 已保存 " + std::to_string(s.accounts.size()) + " 个账号",
-        quality_name(s.quality), s.proxy.empty() ? "直连" : s.proxy, tool, perf_desc,
+        quality_name(s.quality), s.proxy.empty() ? "直连" : s.proxy, tool, perf_desc, vip_desc,
         player_.background() ? "独立后台服务运行中" : player_.waiting_for_background() ? "后台连接中" : "前台音频引擎",
         player_.background() ? "退出后后台音乐继续播放" : player_.waiting_for_background() ? "后台尚未就绪" : "退出后前台播放将停止"};
     const auto perf_state = performance_ ? performance_->state() : PerformanceState{};
@@ -1481,12 +1533,13 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
         const bool active_perf = i == PerformanceSetting && performance_ && perf_state.any_boost_active();
         const bool restricted_perf = i == PerformanceSetting && performance_ && perf_state.is_switch &&
                                      !perf_state.application_mode;
-        const bool show_dot = active_airplay || active_perf || restricted_perf;
+        const bool active_vip = i == VipBadgeSetting && show_vip_badge_;
+        const bool show_dot = active_airplay || active_perf || restricted_perf || active_vip;
         if (show_dot)
-            circle(v, 266, r.y + 28, 4.f, restricted_perf ? kAmber : kMint);
-        text(v, show_dot ? 278.f : 270.f, r.y + 34, 17, kWhite, kNames[i], 250);
-        text(v, 548, r.y + 34, 15, i == ExitSetting && foc ? kSelText : kMuted, desc[i], 630);
-        text(v, 1204, r.y + 35, 22, kSubtle, "›", 20);
+            circle(v, 266, r.y + 25, 4.f, (restricted_perf || active_vip) ? kAmber : kMint);
+        text(v, show_dot ? 278.f : 270.f, r.y + 31, 17, kWhite, kNames[i], 250);
+        text(v, 548, r.y + 31, 15, i == ExitSetting && foc ? kSelText : kMuted, desc[i], 630);
+        text(v, 1204, r.y + 32, 22, kSubtle, "›", 20);
         if (foc) focus_ring(v, r, 12);
     }
 }

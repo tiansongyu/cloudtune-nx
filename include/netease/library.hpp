@@ -14,6 +14,11 @@ struct Media {
     std::string title, artist, album, cover, url;
     uint32_t duration_ms = 0;
     uint32_t count = 0;
+    // NetEase fee code: 1 marks VIP-exclusive tracks; 0/4/8 are non-VIP-exclusive.
+    uint32_t fee = 0;
+    bool is_vip() const {
+        return kind == MediaKind::Song && fee == 1;
+    }
 };
 struct LyricLine {
     int64_t time_ms;

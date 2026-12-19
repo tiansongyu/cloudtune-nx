@@ -13,8 +13,8 @@ int main() try {
                             Rect{0, 0, 2560, 1080}}) {
         for (float safe : {1.f, .95f, .9f}) {
             const auto viewport = Viewport::fit(dimensions.w, dimensions.h, safe);
-            for (auto target : {card(3, 292), row(0, 292), row(list_rows(292) - 1, 292), setting(6),
-                                account(2), transport(5, false)}) {
+            for (auto target : {card(3, 292), row(0, 292), row(list_rows(292) - 1, 292),
+                                setting(SettingsCount - 1), account(2), transport(5, false)}) {
                 const float px = viewport.x + (target.x + target.w / 2) * viewport.scale;
                 const float py = viewport.y + (target.y + target.h / 2) * viewport.scale;
                 require(target.contains(viewport.logical_x(px), viewport.logical_y(py)),
@@ -38,11 +38,20 @@ int main() try {
     m = move(0, 0, 0, 4, 1, 1);
     require(m.index == 0 && m.scroll == 0, "Empty content must not create negative focus");
     require(card(0, 292).y + card(0, 292).h + 7 < MiniTop, "Card focus must clear the mini player");
-    for (int i = 0; i < 6; ++i)
+    require(setting(0).y > 96, "First setting row must clear the page subtitle");
+    for (int i = 0; i < SettingsCount - 1; ++i)
         require(setting(i).y + setting(i).h < setting(i + 1).y,
                 "Settings rows must have a clean gap without overlapping");
-    require(setting(6).y + setting(6).h + 7 < MiniTop,
+    require(setting(SettingsCount - 1).y + setting(SettingsCount - 1).h + 7 < MiniTop,
             "Last settings focus must clear the mini player");
+    const auto shown = title_badge(640.f, 32.f, 8.f, true);
+    require(shown.show_badge && shown.title_max_width == 600.f,
+            "VIP badge layout must reserve badge width and gap");
+    require(badge_left(358.f, 700.f, shown.title_max_width, 8.f) + 32.f <= 358.f + 640.f,
+            "Clamped VIP badge must never overflow the title column");
+    const auto hidden = title_badge(640.f, 32.f, 8.f, false);
+    require(!hidden.show_badge && hidden.title_max_width == 640.f,
+            "Disabled VIP badge must leave full title width");
     for (const float top : {210.f, 270.f, 292.f}) {
         const int count = list_rows(top);
         const auto last = row(count - 1, top), next = row(count, top);

@@ -75,7 +75,20 @@ inline int list_rows(float top) {
     return std::max(1, 1 + static_cast<int>((MiniTop - 8 - top - RowHeight) / RowPitch));
 }
 inline Rect setting(int row) {
-    return {MainLeft, 112.f + row * 64.f, 992, 56};
+    return {MainLeft, 108.f + row * 57.f, 992, 50};
+}
+constexpr int SettingsCount = 8;
+struct TitleBadgeLayout {
+    float title_max_width;
+    bool show_badge;
+};
+inline TitleBadgeLayout title_badge(float max_width, float badge_w, float gap, bool show) {
+    if (!show || max_width <= badge_w + gap)
+        return {std::max(0.f, max_width), false};
+    return {max_width - badge_w - gap, true};
+}
+inline float badge_left(float title_x, float drawn_title_width, float title_max_width, float gap) {
+    return title_x + std::clamp(drawn_title_width, 0.f, title_max_width) + gap;
 }
 inline Rect account(int row) {
     return {660, 260.f + row * 56, 540, 44};
