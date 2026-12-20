@@ -139,6 +139,16 @@ struct MusicViewTestAccess {
     static void set_vip_badge_mode(MusicView &v, ui::VipBadgeMode mode) {
         v.set_vip_badge_mode(mode);
     }
+    static KeepAwakeMode keep_awake_mode(const MusicView &v) {
+        return v.keep_awake_mode_;
+    }
+    static void set_keep_awake_mode(MusicView &v, KeepAwakeMode mode) {
+        v.set_keep_awake_mode(mode);
+    }
+    static void set_playback_state(MusicView &v, uint32_t state) {
+        v.playback_.state = state;
+        v.sync_keep_awake();
+    }
 };
 } // namespace netease
 using namespace netease;
@@ -694,8 +704,64 @@ static void controller_checks(MusicView &v, Model &m, const std::string &assets)
                 MusicViewTestAccess::vip_badge_visible(v, settings) &&
                 !MusicViewTestAccess::vip_badge_visible(v, vip_settings),
             "VIP badge must default to Auto (on for non-VIP, off for VIP accounts)");
-    // Activating Settings row 5 opens the native 3-option dropdown.
+    // Keep-awake defaults to WhilePlaying; activating Settings row 5 opens its 3-option dropdown.
+    require(MusicViewTestAccess::keep_awake_mode(v) == KeepAwakeMode::WhilePlaying,
+            "Screen keep-awake must default to WhilePlaying");
     MusicViewTestAccess::set_focus(v, 5);
+    v.activate();
+    brls::Application::popActivity(brls::TransitionAnimation::NONE);
+    MusicViewTestAccess::set_keep_awake_mode(v, KeepAwakeMode::Always);
+    {
+        Player reload_player(m.directory());
+        MusicView reloaded(m, reload_player);
+        require(MusicViewTestAccess::keep_awake_mode(reloaded) == KeepAwakeMode::Always,
+                "Always keep-awake preference must persist across MusicView reload");
+    }
+    MusicViewTestAccess::set_keep_awake_mode(v, KeepAwakeMode::Off);
+    {
+        Player reload_player(m.directory());
+        MusicView reloaded(m, reload_player);
+        require(MusicViewTestAccess::keep_awake_mode(reloaded) == KeepAwakeMode::Off,
+                "Off keep-awake preference must persist across MusicView reload");
+    }
+    MusicViewTestAccess::set_keep_awake_mode(v, KeepAwakeMode::WhilePlaying);
+    {
+        // End-to-end MusicView -> SwitchPerformance wake-lock synchronization.
+        std::vector<bool> awake_ipc;
+        PerformanceBackend sb;
+        sb.is_switch = true;
+        sb.is_application_mode = [] { return true; };
+        sb.is_in_focus = [] { return true; };
+        sb.set_cpu_boost = [](bool) -> uint32_t { return 0; };
+        sb.set_wlan_priority = [](bool) -> uint32_t { return 0; };
+        sb.set_media_playback = [&](bool on) -> uint32_t {
+            awake_ipc.push_back(on);
+            return 0;
+        };
+        SwitchPerformance sp(sb);
+        const auto rt = load_runtime_preferences(m.directory());
+        sp.initialize(rt.performance_mode, rt.keep_awake_mode);
+        Player reload_player(m.directory());
+        MusicView bound(m, reload_player, nullptr, &sp);
+        require(MusicViewTestAccess::keep_awake_mode(bound) == KeepAwakeMode::WhilePlaying &&
+                    awake_ipc.empty(),
+                "Bound MusicView must start WhilePlaying with wake lock inactive while paused");
+        MusicViewTestAccess::set_playback_state(bound, NcmPlayback_Playing);
+        require(sp.state().screen_awake_active && awake_ipc == std::vector<bool>({true}),
+                "Playing state in MusicView must activate Switch wake lock");
+        MusicViewTestAccess::set_playback_state(bound, NcmPlayback_Paused);
+        require(!sp.state().screen_awake_active && awake_ipc == std::vector<bool>({true, false}),
+                "Paused state in MusicView must release Switch wake lock");
+        MusicViewTestAccess::set_keep_awake_mode(bound, KeepAwakeMode::Always);
+        require(sp.state().screen_awake_active && awake_ipc == std::vector<bool>({true, false, true}),
+                "Always mode in MusicView must acquire wake lock while paused");
+        MusicViewTestAccess::set_keep_awake_mode(bound, KeepAwakeMode::WhilePlaying);
+        require(!sp.state().screen_awake_active &&
+                    awake_ipc == std::vector<bool>({true, false, true, false}),
+                "Restoring WhilePlaying while paused must release Switch wake lock");
+    }
+    // Activating Settings row 6 opens the native 3-option VIP dropdown.
+    MusicViewTestAccess::set_focus(v, 6);
     v.activate();
     brls::Application::popActivity(brls::TransitionAnimation::NONE);
     // Explicitly override AlwaysOff -> persists and hides even for non-VIP accounts.
@@ -733,7 +799,12 @@ static void controller_checks(MusicView &v, Model &m, const std::string &assets)
         require(MusicViewTestAccess::vip_badge_mode(reloaded) == ui::VipBadgeMode::Auto,
                 "Auto VIP badge preference must persist across MusicView reload");
     }
-    MusicViewTestAccess::set_focus(v, ui::SettingsCount - 1);
+    MusicViewTestAccess::set_focus(v, 0, 0);
+    for (int i = 0; i < ui::SettingsCount - 1; ++i)
+        v.navigate(1);
+    require(MusicViewTestAccess::selected(v) == ui::SettingsCount - 1 &&
+                MusicViewTestAccess::scroll(v) == ui::SettingsCount - ui::SettingsVisible,
+            "Navigating down through settings must scroll cleanly to the last row");
     v.navigate(1);
     require(MusicViewTestAccess::region(v) == ui::Region::Playback,
             "Bottom settings must reach transport");

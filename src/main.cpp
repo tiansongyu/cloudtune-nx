@@ -42,7 +42,8 @@ int main(int argc, char **argv) {
         std::filesystem::create_directories(directory, dir_ec);
         startup_trace(directory, "start v" CLOUDTUNE_VERSION, true);
         netease::SwitchPerformance performance;
-        performance.initialize(netease::load_performance_preference(directory));
+        const auto runtime_prefs = netease::load_runtime_preferences(directory);
+        performance.initialize(runtime_prefs.performance_mode, runtime_prefs.keep_awake_mode);
         startup_trace(directory, performance.trace_line());
         brls::Logger::setLogLevel(brls::LogLevel::LOG_INFO);
         if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {

@@ -74,10 +74,11 @@ inline int list_rows(float top) {
     // Leave room for the focus outline above the persistent player.
     return std::max(1, 1 + static_cast<int>((MiniTop - 8 - top - RowHeight) / RowPitch));
 }
-inline Rect setting(int row) {
-    return {MainLeft, 108.f + row * 57.f, 992, 50};
+inline Rect setting(int slot) {
+    return {MainLeft, 110.f + slot * 64.f, 992, 54};
 }
-constexpr int SettingsCount = 8;
+constexpr int SettingsCount = 9;
+constexpr int SettingsVisible = 7;
 enum class VipBadgeMode { Auto, AlwaysOn, AlwaysOff };
 constexpr bool resolve_vip_badge(VipBadgeMode mode, bool account_vip) {
     return mode == VipBadgeMode::AlwaysOn || (mode == VipBadgeMode::Auto && !account_vip);

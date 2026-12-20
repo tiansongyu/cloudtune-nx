@@ -14,7 +14,7 @@ int main() try {
         for (float safe : {1.f, .95f, .9f}) {
             const auto viewport = Viewport::fit(dimensions.w, dimensions.h, safe);
             for (auto target : {card(3, 292), row(0, 292), row(list_rows(292) - 1, 292),
-                                setting(SettingsCount - 1), account(2), transport(5, false)}) {
+                                setting(SettingsVisible - 1), account(2), transport(5, false)}) {
                 const float px = viewport.x + (target.x + target.w / 2) * viewport.scale;
                 const float py = viewport.y + (target.y + target.h / 2) * viewport.scale;
                 require(target.contains(viewport.logical_x(px), viewport.logical_y(py)),
@@ -39,11 +39,16 @@ int main() try {
     require(m.index == 0 && m.scroll == 0, "Empty content must not create negative focus");
     require(card(0, 292).y + card(0, 292).h + 7 < MiniTop, "Card focus must clear the mini player");
     require(setting(0).y > 96, "First setting row must clear the page subtitle");
-    for (int i = 0; i < SettingsCount - 1; ++i)
+    for (int i = 0; i < SettingsVisible - 1; ++i)
         require(setting(i).y + setting(i).h < setting(i + 1).y,
-                "Settings rows must have a clean gap without overlapping");
-    require(setting(SettingsCount - 1).y + setting(SettingsCount - 1).h + 7 < MiniTop,
-            "Last settings focus must clear the mini player");
+                "Visible settings rows must have a clean gap without overlapping");
+    require(setting(SettingsVisible - 1).y + setting(SettingsVisible - 1).h + 7 < MiniTop,
+            "Last visible settings focus must clear the mini player");
+    auto sm = move(0, 0, SettingsCount, 1, SettingsVisible, 1);
+    for (int i = 1; i < SettingsCount - 1; ++i)
+        sm = move(sm.index, sm.scroll, SettingsCount, 1, SettingsVisible, 1);
+    require(sm.index == SettingsCount - 1 && sm.scroll == SettingsCount - SettingsVisible,
+            "Scrollable settings must reach the final row with clamped scroll offset");
     const auto shown = title_badge(640.f, 32.f, 8.f, true);
     require(shown.show_badge && shown.title_max_width == 600.f,
             "VIP badge layout must reserve badge width and gap");

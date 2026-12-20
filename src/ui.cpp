@@ -33,6 +33,7 @@ enum SettingRow {
     ProxySetting,
     AirplaySetting,
     PerformanceSetting,
+    KeepAwakeSetting,
     VipBadgeSetting,
     StopSetting,
     ExitSetting,
@@ -215,13 +216,17 @@ MusicView::MusicView(Model &m, Player &p, ota::Updater *updater, SwitchPerforman
                     safe_scale_ = std::clamp(it->get<float>(), .9f, 1.f);
                 if (auto it = prefs.find("performance_mode"); it != prefs.end() && it->is_boolean())
                     performance_mode_ = it->get<bool>();
+                if (auto it = prefs.find("keep_awake_mode"); it != prefs.end() && it->is_string())
+                    keep_awake_mode_ = parse_keep_awake_mode(it->get<std::string>());
                 if (auto it = prefs.find("vip_badge_mode"); it != prefs.end() && it->is_string())
                     vip_badge_mode_ = parse_vip_mode(it->get<std::string>());
             }
         }
     } catch (...) {}
-    if (performance_)
+    if (performance_) {
         performance_mode_ = performance_->enabled();
+        keep_awake_mode_ = performance_->keep_awake_mode();
+    }
     if (ota_) {
         try {
             if (const auto raw = storage::read_file(model_.directory() + "/ota_config.json"); !raw.empty()) {
@@ -529,6 +534,7 @@ bool MusicView::save_preferences() {
             Json{{"reduced_motion", reduced_motion_},
                  {"safe_scale", safe_scale_},
                  {"performance_mode", performance_mode_},
+                 {"keep_awake_mode", keep_awake_mode_id(keep_awake_mode_)},
                  {"vip_badge_mode", vip_mode_id(vip_badge_mode_)}}.dump(2));
         model_.report("界面偏好已保存");
         return true;
@@ -545,6 +551,22 @@ void MusicView::set_vip_badge_mode(ui::VipBadgeMode mode) {
                 : mode == ui::VipBadgeMode::AlwaysOff ? "VIP 曲目标识已设为始终关闭"
                 : acct_vip                            ? "VIP 曲目标识：自动（当前会员账号已关闭）"
                                                       : "VIP 曲目标识：自动（当前非会员已开启）");
+}
+void MusicView::set_keep_awake_mode(KeepAwakeMode mode) {
+    keep_awake_mode_ = mode;
+    if (performance_)
+        performance_->set_keep_awake_mode(mode);
+    if (!save_preferences()) return;
+    if (performance_)
+        model_.report(performance_->keep_awake_feedback());
+    else
+        model_.report(mode == KeepAwakeMode::Always ? "屏幕常亮：始终常亮（将在 Switch 前台生效）"
+                    : mode == KeepAwakeMode::Off    ? "屏幕常亮已关闭，恢复系统自动休屏"
+                                                    : "屏幕常亮：播放时常亮（暂停后允许休屏）");
+}
+void MusicView::sync_keep_awake() {
+    if (performance_)
+        performance_->set_playing(is_media_playback_active(playback_, airplay_));
 }
 void MusicView::display_options() {
     std::vector<std::string> vals{reduced_motion_ ? "减少动态效果：已开启" : "减少动态效果：已关闭",
@@ -566,11 +588,12 @@ int MusicView::item_count(const Snapshot &s) const {
          : std::max(1, int(s.items.size()) + (s.more ? 1 : 0));
 }
 int MusicView::visible_rows(const Snapshot &s) const {
-    return s.page == Page::Settings ? SettingsCount : s.page == Page::Account ? account_rows(s)
+    return s.page == Page::Settings ? ui::SettingsVisible : s.page == Page::Account ? account_rows(s)
          : grid(s) ? 1 : ui::list_rows(content_top(s));
 }
 float MusicView::content_top(const Snapshot &s) const {
-    return s.collection ? 270.f : s.page == Page::Discover ? 292.f : grid(s) ? 224.f : 210.f;
+    return s.page == Page::Settings ? ui::setting(0).y
+         : s.collection ? 270.f : s.page == Page::Discover ? 292.f : grid(s) ? 224.f : 210.f;
 }
 void MusicView::reset_content() { selection_ = scroll_ = header_ = 0; anchor_.clear(); view_key_.clear(); region_ = ui::Region::Content; }
 void MusicView::remember(const Snapshot &s) {
@@ -645,12 +668,12 @@ void MusicView::navigate(int d) {
 }
 void MusicView::scroll_rows(int rows) {
     const auto s = display_;
-    if (s.page == Page::Account || s.page == Page::Settings || player_open_) return;
-    const int cols = grid(s) ? 4 : 1, vis = visible_rows(s), count = int(s.items.size()) + (s.more ? 1 : 0);
+    if (s.page == Page::Account || player_open_) return;
+    const int cols = grid(s) ? 4 : 1, vis = visible_rows(s), count = item_count(s);
     scroll_ = std::clamp(scroll_ + rows, 0, std::max(0, (count + cols - 1) / cols - vis));
     selection_ = std::clamp(selection_, scroll_ * cols, std::max(scroll_ * cols, std::min(count - 1, (scroll_ + vis) * cols - 1)));
     region_ = ui::Region::Content;
-    anchor_ = selection_ < int(s.items.size()) ? media_key(s.items[selection_]) : "";
+    anchor_ = s.page != Page::Settings && selection_ < int(s.items.size()) ? media_key(s.items[selection_]) : "";
 }
 void MusicView::input_search() {
     if (model_.snapshot().busy) return;
@@ -718,6 +741,16 @@ void MusicView::activate() {
                                                             "HTTP / SOCKS5 代理", "留空使用直连", 200, s.proxy);
         else if (selection_ == AirplaySetting) airplay_tools();
         else if (selection_ == PerformanceSetting) performance_tools();
+        else if (selection_ == KeepAwakeSetting) {
+            options("屏幕常亮 · 切回 HOME 或按电源键仍可正常休屏",
+                    {"播放时常亮（推荐 · 暂停后允许休屏）", "始终常亮（软件前台不自动休屏）", "关闭（跟随系统自动休屏）"},
+                    [this](int i) {
+                        set_keep_awake_mode(i == 1 ? KeepAwakeMode::Always
+                                          : i == 2 ? KeepAwakeMode::Off
+                                                   : KeepAwakeMode::WhilePlaying);
+                    },
+                    static_cast<int>(keep_awake_mode_));
+        }
         else if (selection_ == VipBadgeSetting) {
             options("VIP 曲目标识 · 会员默认关闭，非会员默认开启",
                     {"自动（会员关闭 · 非会员开启）", "始终开启", "始终关闭"},
@@ -988,11 +1021,18 @@ void MusicView::tap(float x, float y) {
     const auto ctrls = headers(s);
     for (size_t i = 0; i < ctrls.size(); ++i)
         if (ctrls[i].first.contains(x, y)) { region_ = ui::Region::Header; header_ = int(i); activate(); return; }
-    if (s.page == Page::Account || s.page == Page::Settings) {
+    if (s.page == Page::Account) {
         for (int i = 0; i < item_count(s); ++i)
-            if ((s.page == Page::Account ? ui::account(i) : ui::setting(i)).contains(x, y)) {
+            if (ui::account(i).contains(x, y)) {
                 selection_ = i; region_ = ui::Region::Content; activate(); return;
             }
+    } else if (s.page == Page::Settings) {
+        for (int slot = 0; slot < ui::SettingsVisible; ++slot) {
+            const int idx = scroll_ + slot;
+            if (idx < SettingsCount && ui::setting(slot).contains(x, y)) {
+                selection_ = idx; region_ = ui::Region::Content; activate(); return;
+            }
+        }
     } else if (s.items.empty()) {
         if (ui::Rect{632, 440, 224, 44}.contains(x, y)) { region_ = ui::Region::Content; activate(); }
     } else {
@@ -1533,12 +1573,19 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
         text(v, 344, 62, 13, kSubtle, ota_line, 676);
     }
     static constexpr const char *kNames[SettingsCount] = {
-        "账号管理", "播放音质", "网络代理", "AirPlay 1 接收", "性能提升模式", "VIP 曲目标识", "停止播放", "退出应用"};
+        "账号管理", "播放音质", "网络代理", "AirPlay 1 接收", "性能提升模式", "屏幕常亮", "VIP 曲目标识", "停止播放", "退出应用"};
     std::string tool = airplay_state(airplay_);
     if (const auto nm = status_text(airplay_.name); !nm.empty()) tool += " · " + nm;
     const std::string perf_desc = performance_
         ? performance_->summary_text()
         : (performance_mode_ ? "已开启 · 桌面预览（Switch 完整应用模式自动加速）" : "已关闭 · 标准功耗");
+    const bool playing_now = is_media_playback_active(playback_, airplay_);
+    const std::string awake_desc = performance_
+        ? performance_->keep_awake_summary_text()
+        : (keep_awake_mode_ == KeepAwakeMode::Off    ? "已关闭 · 跟随系统自动休屏"
+         : keep_awake_mode_ == KeepAwakeMode::Always ? "始终常亮 · 桌面预览（Switch 前台不自动休屏）"
+         : playing_now                               ? "播放时常亮 · 桌面预览（播放中）"
+                                                     : "播放时常亮 · 桌面预览（暂停后允许休屏）");
     const bool vip_visible = vip_badge_visible(s);
     const std::string vip_desc =
         vip_badge_mode_ == ui::VipBadgeMode::AlwaysOn  ? "已开启 · 始终显示 VIP 标签"
@@ -1547,12 +1594,14 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
                                                        : "自动 · 当前开启（非会员默认）";
     const std::string desc[SettingsCount] = {
         s.nickname + " · 已保存 " + std::to_string(s.accounts.size()) + " 个账号",
-        quality_name(s.quality), s.proxy.empty() ? "直连" : s.proxy, tool, perf_desc, vip_desc,
+        quality_name(s.quality), s.proxy.empty() ? "直连" : s.proxy, tool, perf_desc, awake_desc, vip_desc,
         player_.background() ? "独立后台服务运行中" : player_.waiting_for_background() ? "后台连接中" : "前台音频引擎",
         player_.background() ? "退出后后台音乐继续播放" : player_.waiting_for_background() ? "后台尚未就绪" : "退出后前台播放将停止"};
     const auto perf_state = performance_ ? performance_->state() : PerformanceState{};
-    for (int i = 0; i < SettingsCount; ++i) {
-        const auto r = ui::setting(i);
+    for (int slot = 0; slot < ui::SettingsVisible; ++slot) {
+        const int i = scroll_ + slot;
+        if (i >= SettingsCount) break;
+        const auto r = ui::setting(slot);
         const bool foc = region_ == ui::Region::Content && selection_ == i;
         glass_panel(v, r.x, r.y, r.w, r.h, 12, foc ? kRaised : kPanel, foc ? kHairlineStrong : kHairline);
         const bool active_airplay = i == AirplaySetting && airplay_.version == NCM_AIRPLAY_VERSION &&
@@ -1561,14 +1610,28 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
         const bool active_perf = i == PerformanceSetting && performance_ && perf_state.any_boost_active();
         const bool restricted_perf = i == PerformanceSetting && performance_ && perf_state.is_switch &&
                                      !perf_state.application_mode;
+        const bool active_awake = i == KeepAwakeSetting && performance_ && perf_state.screen_awake_active;
+        const bool unsupported_awake = i == KeepAwakeSetting && performance_ && perf_state.is_switch &&
+                                       !perf_state.screen_awake_supported &&
+                                       resolve_keep_awake(perf_state.keep_awake_mode, perf_state.playing);
         const bool active_vip = i == VipBadgeSetting && vip_visible;
-        const bool show_dot = active_airplay || active_perf || restricted_perf || active_vip;
+        const bool show_dot = active_airplay || active_perf || restricted_perf ||
+                              active_awake || unsupported_awake || active_vip;
         if (show_dot)
-            circle(v, 266, r.y + 25, 4.f, (restricted_perf || active_vip) ? kAmber : kMint);
-        text(v, show_dot ? 278.f : 270.f, r.y + 31, 17, kWhite, kNames[i], 250);
-        text(v, 548, r.y + 31, 15, i == ExitSetting && foc ? kSelText : kMuted, desc[i], 630);
-        text(v, 1204, r.y + 32, 22, kSubtle, "›", 20);
+            circle(v, 266, r.y + 27, 4.f, (restricted_perf || unsupported_awake || active_vip) ? kAmber : kMint);
+        text(v, show_dot ? 278.f : 270.f, r.y + 33, 17, kWhite, kNames[i], 250);
+        text(v, 548, r.y + 33, 15, i == ExitSetting && foc ? kSelText : kMuted, desc[i], 630);
+        text(v, 1204, r.y + 34, 22, kSubtle, "›", 20);
         if (foc) focus_ring(v, r, 12);
+    }
+    if (SettingsCount > ui::SettingsVisible) {
+        const float top = ui::setting(0).y;
+        const auto last_slot = ui::setting(ui::SettingsVisible - 1);
+        const float h = last_slot.y + last_slot.h - top;
+        const float th = std::max(24.f, h * ui::SettingsVisible / SettingsCount);
+        rect(v, 1256, top, 3, h, nvgRGBA(255, 255, 255, 16), 1.5f);
+        rect(v, 1256, top + (h - th) * std::min(1.f, float(scroll_) / std::max(1, SettingsCount - ui::SettingsVisible)),
+             3, th, kMuted, 1.5f);
     }
 }
 void MusicView::paint_hints(NVGcontext *v, const Snapshot &s) {
@@ -1665,6 +1728,7 @@ void MusicView::draw(NVGcontext *v, float x, float y, float w, float h, brls::St
                                  ? std::chrono::milliseconds(1000)
                                  : std::chrono::milliseconds(3000);
     if (now - last_airplay_poll_ > ap_interval) { airplay_ = player_.airplay_status(); last_airplay_poll_ = now; }
+    sync_keep_awake();
     if (!reduced_motion_ && playback_.state == NcmPlayback_Playing)
         angle_ = std::fmod(angle_ + dt * (kFullTurn / kVinylPeriodSeconds), kFullTurn);
     tonearm_ += ((playback_.state == NcmPlayback_Playing ? .4f : .08f) - tonearm_) * (reduced_motion_ ? 1.f : std::min(1.f, dt * 12));

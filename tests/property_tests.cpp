@@ -11,6 +11,7 @@
 #include "netease/crypto.hpp"
 #include "netease/library.hpp"
 #include "netease/model.hpp"
+#include "netease/performance.hpp"
 #include "netease/playback_protocol.h"
 #include "netease/storage.hpp"
 #include "netease/ui_layout.hpp"
@@ -665,13 +666,13 @@ void prop_09_vip_badge_invariants() {
             check(bx + badge_w <= x + max_w + 0.01f, "VIP layout: badge overflowed title column");
         }
     }
-    // 9c. All SettingsCount rows clear subtitle, do not overlap, and clear MiniTop + focus ring.
-    check(netease::ui::setting(0).y > 96.f, "Settings row 0 overlaps subtitle");
-    for (int r = 0; r < netease::ui::SettingsCount - 1; ++r)
+    // 9c. All visible settings slots clear subtitle, do not overlap, and clear MiniTop + focus ring.
+    check(netease::ui::setting(0).y > 96.f, "Settings slot 0 overlaps subtitle");
+    for (int r = 0; r < netease::ui::SettingsVisible - 1; ++r)
         check(netease::ui::setting(r).y + netease::ui::setting(r).h < netease::ui::setting(r + 1).y,
-              "Adjacent settings rows overlap");
-    const auto last = netease::ui::setting(netease::ui::SettingsCount - 1);
-    check(last.y + last.h + 7.f < netease::ui::MiniTop, "Last settings row overlaps mini player");
+              "Adjacent settings slots overlap");
+    const auto last = netease::ui::setting(netease::ui::SettingsVisible - 1);
+    check(last.y + last.h + 7.f < netease::ui::MiniTop, "Last visible settings slot overlaps mini player");
     // 9d. Account VIP status parser across 500 randomized login_status payloads + resolve_vip_badge law.
     for (int i = 0; i < 500; ++i) {
         const bool has_profile = rng.coin();
@@ -695,6 +696,156 @@ void prop_09_vip_badge_invariants() {
     }
     std::cout << "PASS PROP_09 (VIP badge): 500 fee + 500 account VIP + 500 badge geometry + settings invariants\n";
 }
+
+// ============================================================================
+// PROP 10: Screen Keep-Awake State Machine & Scrollable Settings Invariants
+//   - resolve_keep_awake & keep_awake_mode_id / parse_keep_awake_mode round-trip
+//   - is_media_playback_active exhaustive playback x AirPlay state matrix
+//   - 2,000-step randomized SwitchPerformance state machine proving:
+//     * hardware isolation on desktop (!is_switch => zero IPC calls)
+//     * exact policy equivalence independent of CPU boost & Album mode
+//     * strict alternation of successful wake-lock IPC (zero spam)
+//     * guaranteed wake-lock release on focus loss, shutdown, and destruction
+//   - 500-step randomized scrollable Settings navigation & viewport bounds
+// ============================================================================
+void prop_10_keep_awake_and_settings_invariants() {
+    Rng rng(0xA7A0E010ULL);
+    // 10a. Exhaustive policy and persistence encoding round-trip.
+    for (auto mode : {netease::KeepAwakeMode::WhilePlaying, netease::KeepAwakeMode::Always,
+                      netease::KeepAwakeMode::Off}) {
+        check(netease::parse_keep_awake_mode(netease::keep_awake_mode_id(mode)) == mode,
+              "KeepAwakeMode string round-trip failed");
+        for (bool playing : {false, true}) {
+            const bool want = mode == netease::KeepAwakeMode::Always ||
+                              (mode == netease::KeepAwakeMode::WhilePlaying && playing);
+            check(netease::resolve_keep_awake(mode, playing) == want,
+                  "resolve_keep_awake violated policy law");
+        }
+    }
+    // 10b. Exhaustive media playback activity matrix.
+    for (uint32_t ps = 0; ps <= 5; ++ps) {
+        for (uint32_t av : {0u, NCM_AIRPLAY_VERSION, 99u}) {
+            for (uint32_t as = 0; as <= 6; ++as) {
+                NcmPlaybackStatus pb{};
+                pb.state = ps;
+                NcmAirplayStatus ap{};
+                ap.version = av;
+                ap.state = as;
+                const bool want = ps == NcmPlayback_Playing || ps == NcmPlayback_Buffering ||
+                                  (av == NCM_AIRPLAY_VERSION && as == NcmAirplay_Playing);
+                check(netease::is_media_playback_active(pb, ap) == want,
+                      "is_media_playback_active violated activity law");
+            }
+        }
+    }
+    // 10c. 2,000-step randomized state machine across 20 independent Switch/Desktop/Album runs.
+    int total_steps = 0;
+    for (int run = 0; run < 20; ++run) {
+        const bool is_switch = (run >= 4); // 4 desktop runs + 16 Switch runs
+        const bool app_mode = rng.coin();
+        uint32_t awake_enable_rc = 0;
+        std::vector<std::pair<bool, uint32_t>> awake_log;
+        std::vector<bool> ok_transitions;
+        {
+            netease::PerformanceBackend b;
+            b.is_switch = is_switch;
+            b.is_application_mode = [app_mode] { return app_mode; };
+            b.is_in_focus = [] { return true; };
+            b.set_cpu_boost = [](bool) -> uint32_t { return 0; };
+            b.set_wlan_priority = [](bool) -> uint32_t { return 0; };
+            b.set_media_playback = [&](bool on) -> uint32_t {
+                const uint32_t rc = on ? awake_enable_rc : 0;
+                awake_log.push_back({on, rc});
+                if (rc == 0) ok_transitions.push_back(on);
+                return rc;
+            };
+            netease::SwitchPerformance perf(b);
+            bool init = false, shut = false, focused = true, playing = false, supported = true;
+            auto mode = netease::KeepAwakeMode::WhilePlaying;
+            for (int step = 0; step < 100; ++step) {
+                ++total_steps;
+                const uint64_t op = rng.range(0, 7);
+                if (op == 0 || !init) {
+                    mode = static_cast<netease::KeepAwakeMode>(rng.range(0, 2));
+                    const bool en = rng.coin();
+                    awake_enable_rc = rng.range(0, 9) == 0 ? 0x55aa : 0;
+                    perf.initialize(en, mode);
+                    init = true; shut = false; focused = true; supported = true;
+                    if (is_switch && netease::resolve_keep_awake(mode, playing) && awake_enable_rc != 0)
+                        supported = false;
+                } else if (op == 1) {
+                    perf.set_enabled(rng.coin());
+                } else if (op == 2) {
+                    mode = static_cast<netease::KeepAwakeMode>(rng.range(0, 2));
+                    awake_enable_rc = rng.range(0, 9) == 0 ? 0x55aa : 0;
+                    perf.set_keep_awake_mode(mode);
+                    if (init && !shut) {
+                        if (mode != netease::KeepAwakeMode::Off) supported = true;
+                        if (is_switch && focused && netease::resolve_keep_awake(mode, playing) &&
+                            awake_enable_rc != 0)
+                            supported = false;
+                    }
+                } else if (op == 3 || op == 4) {
+                    playing = rng.coin();
+                    perf.set_playing(playing);
+                    if (init && !shut && is_switch && focused && supported &&
+                        netease::resolve_keep_awake(mode, playing) && awake_enable_rc != 0)
+                        supported = false;
+                } else if (op == 5) {
+                    focused = rng.coin();
+                    perf.set_focused(focused);
+                    if (init && !shut && is_switch && focused && supported &&
+                        netease::resolve_keep_awake(mode, playing) && awake_enable_rc != 0)
+                        supported = false;
+                } else if (op == 6) {
+                    perf.shutdown();
+                    shut = true;
+                } else {
+                    // Toggle IPC failure injection without changing state.
+                    awake_enable_rc = rng.coin() ? 0 : 0x55aa;
+                }
+                const auto st = perf.state();
+                const bool want = is_switch && init && !shut && focused &&
+                                  netease::resolve_keep_awake(mode, playing);
+                if (!is_switch)
+                    check(awake_log.empty() && !st.screen_awake_active,
+                          "Desktop run invoked Switch media playback IPC");
+                if (!want)
+                    check(!st.screen_awake_active,
+                          "Wake lock remained active when policy/focus/shutdown required off");
+                if (want && st.screen_awake_supported)
+                    check(st.screen_awake_active,
+                          "Supported Switch wake lock failed to activate when required");
+                // Strict alternation law on all successful IPC calls (zero redundant IPC spam).
+                for (size_t k = 0; k < ok_transitions.size(); ++k)
+                    check(ok_transitions[k] == ((k % 2) == 0),
+                          "Successful wake-lock IPC calls failed strict true/false alternation");
+            }
+        }
+        // Destructor leak-free law: after scope exit, final successful IPC must be false (or empty).
+        check(ok_transitions.empty() || ok_transitions.back() == false,
+              "SwitchPerformance destructor leaked an active screen wake lock");
+    }
+    // 10d. 500-step randomized scrollable Settings navigation law.
+    int sel = 0, scr = 0;
+    for (int i = 0; i < 500; ++i) {
+        const int dir = rng.coin() ? 1 : -1;
+        const auto m = netease::ui::move(sel, scr, netease::ui::SettingsCount, 1,
+                                         netease::ui::SettingsVisible, dir);
+        sel = m.index;
+        scr = m.scroll;
+        check(sel >= 0 && sel < netease::ui::SettingsCount, "Settings selection out of bounds");
+        check(scr >= 0 && scr <= netease::ui::SettingsCount - netease::ui::SettingsVisible,
+              "Settings scroll out of bounds");
+        check(sel >= scr && sel < scr + netease::ui::SettingsVisible,
+              "Selected setting row fell outside visible window");
+        const auto slot_rect = netease::ui::setting(sel - scr);
+        check(slot_rect.y > 96.f && slot_rect.y + slot_rect.h + 7.f < netease::ui::MiniTop,
+              "Visible setting slot violated viewport safe bounds");
+    }
+    std::cout << "PASS PROP_10 (Keep-Awake & Scrollable Settings): " << total_steps
+              << " state-machine steps + 500 scroll steps + exhaustive matrices\n";
+}
 } // namespace
 
 int main() {
@@ -708,6 +859,7 @@ int main() {
         prop_07_model_and_queue_fuzz();
         prop_08_airplay_and_crypto();
         prop_09_vip_badge_invariants();
+        prop_10_keep_awake_and_settings_invariants();
         std::cout << "ALL property-core checks passed!\n";
         return 0;
     } catch (const std::exception &e) {
