@@ -2,6 +2,11 @@
 
 All notable changes to **CloudTune NX** are documented in this file.
 
+## [0.3.13] - 2026-12-22
+
+### Fixed
+- **设置页光标移至「停止播放」/「退出应用」崩溃修复**：[src/ui.cpp](src/ui.cpp) 中 `MusicView::draw()` 的 200 ms 封面预取轮询此前按 `scroll_` 直接对 `display_.items` 构造迭代器区间，未对起点进行上界裁剪；当可滚动设置页（`display_.items` 为空）向下滚动到第 8 项「停止播放」（`scroll_ = 1`）或第 9 项「退出应用」（`scroll_ = 2`）时产生反转迭代器区间 `[begin + 1, begin + 0)` 引发崩溃。现已统一收敛为边界受证的无溢出 `ui::visible_slice()`，同时消除列表/宫格页在加载态清空数据时的同类越界隐患。
+
 ## [0.3.12] - 2026-12-20
 
 ### Added

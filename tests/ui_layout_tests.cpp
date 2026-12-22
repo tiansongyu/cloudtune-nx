@@ -67,6 +67,15 @@ int main() try {
     static_assert(!resolve_vip_badge(VipBadgeMode::AlwaysOff, false) &&
                       !resolve_vip_badge(VipBadgeMode::AlwaysOff, true),
                   "AlwaysOff mode must hide VIP badge regardless of account VIP status");
+    static_assert(visible_slice(0, 1, 1, 7).first == 0 && visible_slice(0, 1, 1, 7).end == 0,
+                  "Empty item list with positive scroll must yield an empty slice");
+    static_assert(visible_slice(10, 2, 4, 1).first == 8 && visible_slice(10, 2, 4, 1).end == 10,
+                  "Grid visible slice must clamp to remaining items");
+    static_assert(visible_slice(10, 100, 4, 1).first == 10 &&
+                      visible_slice(10, 100, 4, 1).end == 10,
+                  "Out-of-range scroll must yield a bounded empty slice");
+    static_assert(visible_slice(10, -5, 1, 6).first == 0 && visible_slice(10, -5, 1, 6).end == 6,
+                  "Negative scroll must clamp to zero");
     for (const float top : {210.f, 270.f, 292.f}) {
         const int count = list_rows(top);
         const auto last = row(count - 1, top), next = row(count, top);

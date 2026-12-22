@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <algorithm>
+#include <cstddef>
 
 namespace netease::ui {
 // Every painted control and touch target uses this same logical canvas.
@@ -73,6 +74,24 @@ inline Rect row(int row, float top) {
 inline int list_rows(float top) {
     // Leave room for the focus outline above the persistent player.
     return std::max(1, 1 + static_cast<int>((MiniTop - 8 - top - RowHeight) / RowPitch));
+}
+struct VisibleRange {
+    size_t first, end;
+};
+// Maps a logical scroll row into a bounded half-open [first, end) item slice.
+// Always satisfies 0 <= first <= end <= count without integer overflow.
+constexpr VisibleRange visible_slice(size_t count, int scroll, int columns, int visible) {
+    if (count == 0 || columns <= 0 || visible <= 0)
+        return {0, 0};
+    const size_t cols = static_cast<size_t>(columns);
+    const size_t vis = static_cast<size_t>(visible);
+    const size_t first = scroll <= 0 ? 0u
+                       : static_cast<size_t>(scroll) <= count / cols
+                           ? static_cast<size_t>(scroll) * cols
+                           : count;
+    const size_t rem = count - first;
+    const size_t span = vis <= rem / cols ? vis * cols : rem;
+    return {first, first + span};
 }
 inline Rect setting(int slot) {
     return {MainLeft, 110.f + slot * 64.f, 992, 54};

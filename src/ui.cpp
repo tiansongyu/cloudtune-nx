@@ -1029,7 +1029,7 @@ void MusicView::tap(float x, float y) {
     } else if (s.page == Page::Settings) {
         for (int slot = 0; slot < ui::SettingsVisible; ++slot) {
             const int idx = scroll_ + slot;
-            if (idx < SettingsCount && ui::setting(slot).contains(x, y)) {
+            if (idx >= 0 && idx < SettingsCount && ui::setting(slot).contains(x, y)) {
                 selection_ = idx; region_ = ui::Region::Content; activate(); return;
             }
         }
@@ -1600,7 +1600,7 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
     const auto perf_state = performance_ ? performance_->state() : PerformanceState{};
     for (int slot = 0; slot < ui::SettingsVisible; ++slot) {
         const int i = scroll_ + slot;
-        if (i >= SettingsCount) break;
+        if (i < 0 || i >= SettingsCount) break;
         const auto r = ui::setting(slot);
         const bool foc = region_ == ui::Region::Content && selection_ == i;
         glass_panel(v, r.x, r.y, r.w, r.h, 12, foc ? kRaised : kPanel, foc ? kHairlineStrong : kHairline);
@@ -1718,9 +1718,12 @@ void MusicView::draw(NVGcontext *v, float x, float y, float w, float h, brls::St
         if (!airplay_source(playback_)) model_.lyrics_for(playback_.track_id);
         display_ = model_.snapshot(); reconcile(display_); finish_play_first(display_);
         std::vector<Media> visible;
-        const auto first = size_t(std::max(0, grid(display_) ? scroll_ * 4 : scroll_));
-        const auto end = std::min(display_.items.size(), first + (grid(display_) ? 4 : 6));
-        if (!player_open_) visible.insert(visible.end(), display_.items.begin() + first, display_.items.begin() + end);
+        const auto slice = ui::visible_slice(display_.items.size(), scroll_,
+                                             grid(display_) ? 4 : 1, visible_rows(display_));
+        if (!player_open_ && slice.first < slice.end)
+            visible.insert(visible.end(),
+                           display_.items.begin() + static_cast<std::ptrdiff_t>(slice.first),
+                           display_.items.begin() + static_cast<std::ptrdiff_t>(slice.end));
         for (const auto &t : display_.queue) if (t.id == playback_.track_id) { visible.push_back(t); break; }
         model_.ensure_artwork(visible);
     }

@@ -843,8 +843,41 @@ void prop_10_keep_awake_and_settings_invariants() {
         check(slot_rect.y > 96.f && slot_rect.y + slot_rect.h + 7.f < netease::ui::MiniTop,
               "Visible setting slot violated viewport safe bounds");
     }
-    std::cout << "PASS PROP_10 (Keep-Awake & Scrollable Settings): " << total_steps
-              << " state-machine steps + 500 scroll steps + exhaustive matrices\n";
+    // 10e. 1,000 randomized visible_slice trials proving bounded non-overflowing half-open slices
+    // (regression class for Settings scroll_ > 0 with empty display_.items inverting vector::insert).
+    for (int i = 0; i < 1000; ++i) {
+        const size_t count = i < 100 ? 0u : static_cast<size_t>(rng.range(0, 200));
+        const int scroll = i % 10 == 0 ? std::numeric_limits<int>::max()
+                         : i % 10 == 1 ? std::numeric_limits<int>::min()
+                                       : static_cast<int>(rng.range(0, 300)) - 20;
+        const int cols = i % 15 == 0 ? 0
+                       : i % 15 == 1 ? -4
+                       : i % 15 == 2 ? std::numeric_limits<int>::max()
+                                     : static_cast<int>(rng.range(1, 8));
+        const int vis = i % 17 == 0 ? 0
+                      : i % 17 == 1 ? -3
+                      : i % 17 == 2 ? std::numeric_limits<int>::max()
+                                    : static_cast<int>(rng.range(1, 16));
+        const auto s = netease::ui::visible_slice(count, scroll, cols, vis);
+        check(s.first <= s.end && s.end <= count,
+              "visible_slice violated 0 <= first <= end <= count invariant");
+        if (count == 0 || cols <= 0 || vis <= 0) {
+            check(s.first == 0 && s.end == 0,
+                  "visible_slice must return empty {0,0} for empty count or non-positive geometry");
+        } else if (scroll >= 0 && static_cast<uint64_t>(scroll) * static_cast<uint64_t>(cols) <= count) {
+            const uint64_t want_first = static_cast<uint64_t>(scroll) * static_cast<uint64_t>(cols);
+            const uint64_t want_span =
+                std::min<uint64_t>(count - want_first,
+                                   static_cast<uint64_t>(vis) * static_cast<uint64_t>(cols));
+            check(s.first == want_first && s.end == want_first + want_span,
+                  "visible_slice mismatched exact bounded range");
+        } else if (scroll > 0) {
+            check(s.first == count && s.end == count,
+                  "visible_slice must clamp past-end scroll to {count,count}");
+        }
+    }
+    std::cout << "PASS PROP_10 (Keep-Awake, Scrollable Settings & Visible Slice): " << total_steps
+              << " state-machine steps + 500 scroll + 1000 slice trials + exhaustive matrices\n";
 }
 } // namespace
 

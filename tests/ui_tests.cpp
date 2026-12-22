@@ -149,6 +149,9 @@ struct MusicViewTestAccess {
         v.playback_.state = state;
         v.sync_keep_awake();
     }
+    static void expire_poll(MusicView &v) {
+        v.last_poll_ = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    }
 };
 } // namespace netease
 using namespace netease;
@@ -799,12 +802,35 @@ static void controller_checks(MusicView &v, Model &m, const std::string &assets)
         require(MusicViewTestAccess::vip_badge_mode(reloaded) == ui::VipBadgeMode::Auto,
                 "Auto VIP badge preference must persist across MusicView reload");
     }
+    auto *vg = brls::Application::getNVGContext();
+    auto render_poll = [&] {
+        MusicViewTestAccess::expire_poll(v);
+        nvgBeginFrame(vg, 1280, 720, 1);
+        v.draw(vg, 0, 0, 1280, 720, brls::getStyle(), nullptr);
+        nvgEndFrame(vg);
+    };
     MusicViewTestAccess::set_focus(v, 0, 0);
-    for (int i = 0; i < ui::SettingsCount - 1; ++i)
+    for (int i = 0; i < ui::SettingsCount - 1; ++i) {
         v.navigate(1);
+        // Regression test: scrolling to StopSetting (row 7, scroll_=1) and ExitSetting (row 8, scroll_=2)
+        // must never invert the empty display_.items iterator range during draw()'s 200ms poll block.
+        if (MusicViewTestAccess::scroll(v) > 0)
+            render_poll();
+    }
     require(MusicViewTestAccess::selected(v) == ui::SettingsCount - 1 &&
                 MusicViewTestAccess::scroll(v) == ui::SettingsCount - ui::SettingsVisible,
             "Navigating down through settings must scroll cleanly to the last row");
+    // Also exercise transient busy snapshot with empty items while scroll_ > 0.
+    auto busy_empty = root;
+    busy_empty.busy = true;
+    busy_empty.items.clear();
+    ModelTestAccess::set(m, busy_empty);
+    MusicViewTestAccess::set_focus(v, 5, 5);
+    render_poll();
+    ModelTestAccess::set(m, settings);
+    MusicViewTestAccess::sync(v, settings);
+    MusicViewTestAccess::set_focus(v, ui::SettingsCount - 1,
+                                   ui::SettingsCount - ui::SettingsVisible);
     v.navigate(1);
     require(MusicViewTestAccess::region(v) == ui::Region::Playback,
             "Bottom settings must reach transport");
