@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "netease/ota.hpp"
+#include "netease/api.hpp"
 #include "netease/storage.hpp"
 #include <curl/curl.h>
 #include <mbedtls/sha256.h>
@@ -135,8 +136,10 @@ bool http_get_text(const Config &cfg, const std::string &ca_bundle, const std::s
         return false;
     }
     if (rc != CURLE_OK) {
-        const std::string detail = errbuf[0] ? std::string(errbuf) : std::string(curl_easy_strerror(rc));
-        err = "获取更新清单失败：" + detail;
+        const std::string detail = format_curl_error(rc, errbuf, !cfg.proxy.empty());
+        err = (rc == CURLE_PEER_FAILED_VERIFICATION || rc == CURLE_SSL_CACERT_BADFILE)
+                  ? detail
+                  : "获取更新清单失败：" + detail;
         return false;
     }
     return true;
@@ -234,7 +237,10 @@ DownloadResult http_download_and_hash(const Config &cfg, const std::string &ca_b
     if (rc != CURLE_OK) {
         file.reset();
         std::remove(dest_path.c_str());
-        res.error = std::string("下载更新包失败：") + curl_easy_strerror(rc);
+        const std::string detail = format_curl_error(rc, nullptr, !cfg.proxy.empty());
+        res.error = (rc == CURLE_PEER_FAILED_VERIFICATION || rc == CURLE_SSL_CACERT_BADFILE)
+                        ? detail
+                        : "下载更新包失败：" + detail;
         return res;
     }
 

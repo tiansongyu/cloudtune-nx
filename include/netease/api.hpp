@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <ctime>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -42,6 +43,10 @@ std::vector<std::string> api_methods();
 // API authentication headers or used to identify an authenticated audio cache.
 // The returned value is secret; callers must not display or log it.
 std::string session_auth_cookie(const std::string& cookies, const std::string& name);
+// Formats a libcurl failure with actionable Chinese diagnostics for TLS verification
+// errors (including the current device UTC date so wrong Switch clocks stand out).
+std::string format_curl_error(int curl_code, const char* detail, bool has_proxy,
+                              std::time_t now = std::time(nullptr));
 
 // Calls are synchronous and serialized. Run them on a worker, never the UI thread.
 // Responses preserve the service JSON schema. Errors include HTTP / service codes.

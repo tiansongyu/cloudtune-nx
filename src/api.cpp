@@ -10,6 +10,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstdio>
+#include <ctime>
 #include <filesystem>
 #include <mutex>
 #include <string_view>
@@ -86,7 +87,30 @@ bool ieq_music_domain(std::string_view d) {
     }
     return true;
 }
+std::string format_utc_date(std::time_t now) {
+    std::tm utc{};
+    if (gmtime_r(&now, &utc) == nullptr)
+        return "未知";
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d",
+                  utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday);
+    return buf;
+}
 } // namespace
+
+std::string format_curl_error(int curl_code, const char *detail, bool has_proxy, std::time_t now) {
+    if (curl_code == CURLE_PEER_FAILED_VERIFICATION) {
+        const std::string date = format_utc_date(now);
+        return has_proxy
+            ? "HTTPS 证书校验失败（日期 " + date + "）：请核对系统时间或关闭代理"
+            : "HTTPS 证书校验失败（日期 " + date + "）：请核对系统时间或检查网络";
+    }
+    if (curl_code == CURLE_SSL_CACERT_BADFILE)
+        return "HTTPS 根证书加载失败：请重新解压完整安装包的 cacert.pem";
+    if (detail && detail[0])
+        return std::string(detail);
+    return curl_easy_strerror(static_cast<CURLcode>(curl_code));
+}
 
 std::vector<std::string> api_methods() { return kMethods; }
 
@@ -370,7 +394,12 @@ struct ApiClient::Impl {
         }
         const auto rc = curl_easy_perform(curl);
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, nullptr);
-        if (rc != CURLE_OK) throw ApiError(std::string("Network: ") + (error[0] ? error : curl_easy_strerror(rc)));
+        if (rc != CURLE_OK) {
+            const std::string msg = format_curl_error(rc, error, !config.proxy.empty());
+            throw ApiError((rc == CURLE_PEER_FAILED_VERIFICATION || rc == CURLE_SSL_CACERT_BADFILE)
+                               ? msg
+                               : "Network: " + msg);
+        }
         long status = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
         if (status < 200 || status >= 300) throw ApiError("HTTP " + std::to_string(status), static_cast<int>(status));

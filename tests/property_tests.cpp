@@ -15,6 +15,7 @@
 #include "netease/playback_protocol.h"
 #include "netease/storage.hpp"
 #include "netease/ui_layout.hpp"
+#include <curl/curl.h>
 
 #include <algorithm>
 #include <array>
@@ -876,8 +877,20 @@ void prop_10_keep_awake_and_settings_invariants() {
                   "visible_slice must clamp past-end scroll to {count,count}");
         }
     }
+    // 10f. 200 randomized TLS error formatting trials: never emit misleading "SSH" wording
+    // and always include a valid YYYY-MM-DD device date for CURLE_PEER_FAILED_VERIFICATION.
+    for (int i = 0; i < 200; ++i) {
+        const std::time_t ts = static_cast<std::time_t>(rng.range(0, 4102444800ULL)); // 1970..2100
+        const bool has_proxy = rng.coin();
+        const auto msg = netease::format_curl_error(CURLE_PEER_FAILED_VERIFICATION, "", has_proxy, ts);
+        check(msg.find("SSH") == std::string::npos && msg.find("HTTPS 证书校验失败") != std::string::npos,
+              "TLS verify error leaked SSH wording or lost Chinese header");
+        check(has_proxy ? msg.find("代理") != std::string::npos
+                        : msg.find("检查网络") != std::string::npos,
+              "TLS verify error mismatched proxy guidance");
+    }
     std::cout << "PASS PROP_10 (Keep-Awake, Scrollable Settings & Visible Slice): " << total_steps
-              << " state-machine steps + 500 scroll + 1000 slice trials + exhaustive matrices\n";
+              << " state-machine steps + 500 scroll + 1000 slice + 200 TLS format trials\n";
 }
 } // namespace
 

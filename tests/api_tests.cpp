@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "netease/api.hpp"
 #include "netease/crypto.hpp"
+#include <curl/curl.h>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -158,6 +159,29 @@ int main(int argc, char** argv) {
         require(plan_request("songs_url_v1", {{"ids", {347230}}, {"level", "sky"}}).params["immerseType"] == "c51",
                 "AudioVivid option missing");
         require(plan_request("like_v1", args).crypto == CryptoMode::Xeapi, "Like v1 requires XEAPI");
+        // TLS verification errors must show the device UTC date and actionable guidance,
+        // never libcurl's misleading "SSH remote key" text.
+        const std::time_t sample_ts = 1577836800; // 2020-01-01 00:00:00 UTC
+        const auto tls_direct =
+            format_curl_error(CURLE_PEER_FAILED_VERIFICATION, "", false, sample_ts);
+        require(tls_direct.find("2020-01-01") != std::string::npos &&
+                    tls_direct.find("系统时间") != std::string::npos &&
+                    tls_direct.find("SSH") == std::string::npos,
+                "Direct TLS verify error must include date and clock hint without SSH wording");
+        const auto tls_proxy =
+            format_curl_error(CURLE_PEER_FAILED_VERIFICATION, "ignored raw detail", true, sample_ts);
+        require(tls_proxy.find("2020-01-01") != std::string::npos &&
+                    tls_proxy.find("代理") != std::string::npos &&
+                    tls_proxy.find("SSH") == std::string::npos,
+                "Proxy TLS verify error must include date and proxy hint without SSH wording");
+        const auto ca_err = format_curl_error(CURLE_SSL_CACERT_BADFILE, "", false, sample_ts);
+        require(ca_err.find("cacert.pem") != std::string::npos,
+                "CA bundle load error must mention cacert.pem");
+        require(format_curl_error(CURLE_OPERATION_TIMEDOUT, "timed out", false, sample_ts) ==
+                    "timed out",
+                "Non-TLS curl errors must preserve explicit detail");
+        require(!format_curl_error(CURLE_OPERATION_TIMEDOUT, nullptr, false, sample_ts).empty(),
+                "Non-TLS curl errors with null detail must return libcurl description");
         rejects([] { plan_request("missing"); });
         rejects([] { plan_request("user_song_list"); });
         rejects([] { plan_request("songs_detail", {{"ids", Json::array()}}); });
