@@ -39,6 +39,8 @@ RuntimePreferences load_runtime_preferences(const std::string &directory) {
                     out.performance_mode = it->get<bool>();
                 if (auto it = prefs.find("keep_awake_mode"); it != prefs.end() && it->is_string())
                     out.keep_awake_mode = parse_keep_awake_mode(it->get<std::string>());
+                if (auto it = prefs.find("theme_mode"); it != prefs.end() && it->is_string())
+                    out.theme_mode = ui::parse_theme_mode(it->get<std::string>());
             }
         }
     } catch (...) {}

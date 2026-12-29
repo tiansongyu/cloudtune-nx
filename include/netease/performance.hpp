@@ -2,6 +2,7 @@
 #pragma once
 #include "netease/airplay_protocol.h"
 #include "netease/playback_protocol.h"
+#include "netease/ui_layout.hpp"
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -40,6 +41,7 @@ constexpr KeepAwakeMode parse_keep_awake_mode(std::string_view value) {
 struct RuntimePreferences {
     bool performance_mode = true;
     KeepAwakeMode keep_awake_mode = KeepAwakeMode::WhilePlaying;
+    ui::ThemeMode theme_mode = ui::ThemeMode::Dark;
 };
 
 struct PerformanceBackend {

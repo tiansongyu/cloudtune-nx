@@ -64,30 +64,35 @@ void test_preferences() {
     } cleanup{dir};
 
     auto prefs = load_runtime_preferences(dir.string());
-    require(prefs.performance_mode && prefs.keep_awake_mode == KeepAwakeMode::WhilePlaying,
-            "Missing ui.json must default performance_mode=true and keep_awake_mode=WhilePlaying");
+    require(prefs.performance_mode && prefs.keep_awake_mode == KeepAwakeMode::WhilePlaying &&
+                prefs.theme_mode == ui::ThemeMode::Dark,
+            "Missing ui.json must default performance_mode=true, keep_awake=WhilePlaying, theme=Dark");
 
     storage::write_file((dir / "ui.json").string(), "{not valid json");
     prefs = load_runtime_preferences(dir.string());
-    require(prefs.performance_mode && prefs.keep_awake_mode == KeepAwakeMode::WhilePlaying,
+    require(prefs.performance_mode && prefs.keep_awake_mode == KeepAwakeMode::WhilePlaying &&
+                prefs.theme_mode == ui::ThemeMode::Dark,
             "Corrupt ui.json must default runtime preferences cleanly");
 
     storage::write_file((dir / "ui.json").string(), R"({"reduced_motion":true,"safe_scale":0.95})");
     prefs = load_runtime_preferences(dir.string());
-    require(prefs.performance_mode && prefs.keep_awake_mode == KeepAwakeMode::WhilePlaying,
+    require(prefs.performance_mode && prefs.keep_awake_mode == KeepAwakeMode::WhilePlaying &&
+                prefs.theme_mode == ui::ThemeMode::Dark,
             "Legacy ui.json without runtime keys must use defaults");
 
     storage::write_file((dir / "ui.json").string(),
-                        R"({"performance_mode":false,"keep_awake_mode":"always"})");
+                        R"({"performance_mode":false,"keep_awake_mode":"always","theme_mode":"light"})");
     prefs = load_runtime_preferences(dir.string());
-    require(!prefs.performance_mode && prefs.keep_awake_mode == KeepAwakeMode::Always,
-            "Explicit performance_mode=false and keep_awake_mode=always must be respected");
+    require(!prefs.performance_mode && prefs.keep_awake_mode == KeepAwakeMode::Always &&
+                prefs.theme_mode == ui::ThemeMode::Light,
+            "Explicit performance_mode=false, keep_awake_mode=always, theme_mode=light must be respected");
 
     storage::write_file((dir / "ui.json").string(),
-                        R"({"performance_mode":true,"keep_awake_mode":"off"})");
+                        R"({"performance_mode":true,"keep_awake_mode":"off","theme_mode":"dark"})");
     prefs = load_runtime_preferences(dir.string());
-    require(prefs.performance_mode && prefs.keep_awake_mode == KeepAwakeMode::Off,
-            "Explicit performance_mode=true and keep_awake_mode=off must be respected");
+    require(prefs.performance_mode && prefs.keep_awake_mode == KeepAwakeMode::Off &&
+                prefs.theme_mode == ui::ThemeMode::Dark,
+            "Explicit performance_mode=true, keep_awake_mode=off, theme_mode=dark must be respected");
 
     storage::write_file((dir / "ui.json").string(), R"({"keep_awake_mode":"playing"})");
     prefs = load_runtime_preferences(dir.string());

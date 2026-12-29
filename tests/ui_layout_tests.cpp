@@ -76,6 +76,41 @@ int main() try {
                   "Out-of-range scroll must yield a bounded empty slice");
     static_assert(visible_slice(10, -5, 1, 6).first == 0 && visible_slice(10, -5, 1, 6).end == 6,
                   "Negative scroll must clamp to zero");
+    static_assert(parse_theme_mode(theme_mode_id(ThemeMode::Dark)) == ThemeMode::Dark &&
+                      parse_theme_mode(theme_mode_id(ThemeMode::Light)) == ThemeMode::Light &&
+                      parse_theme_mode("") == ThemeMode::Dark &&
+                      parse_theme_mode("unknown") == ThemeMode::Dark,
+                  "ThemeMode encoding must round-trip and default cleanly to Dark");
+    auto rel_lum = [](Rgba c) {
+        auto ch = [](uint8_t v) {
+            const double u = v / 255.0;
+            return u <= 0.04045 ? u / 12.92 : std::pow((u + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b);
+    };
+    auto contrast = [&](Rgba a, Rgba b) {
+        const double la = rel_lum(a), lb = rel_lum(b);
+        return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+    };
+    for (auto mode : {ThemeMode::Dark, ThemeMode::Light}) {
+        const auto &p = theme_palette(mode);
+        for (auto surf : {p.bg, p.sidebar, p.panel, p.focus_fill, p.control, p.dock, p.footer}) {
+            require(contrast(p.ink, surf) >= 11.0, "Primary ink must exceed WCAG AAA contrast");
+            require(contrast(p.muted, surf) >= 4.5, "Muted text must satisfy WCAG AA contrast");
+            require(contrast(p.focus_ring, surf) >= 11.0,
+                    "Focus ring must remain high-contrast across every theme surface");
+        }
+        for (auto surf : {p.bg, p.sidebar, p.panel, p.dock}) {
+            require(contrast(p.subtle, surf) >= 3.0, "Subtle caption text must remain legible");
+            require(contrast(p.sel_text, surf) >= 4.5, "Selected accent text must meet WCAG AA");
+            require(contrast(p.vip_text, composite_over(p.vip_bg, surf)) >= 4.5,
+                    "VIP badge text must meet WCAG AA over composited badge fill");
+        }
+        require(contrast(p.on_accent, p.red) >= 4.5,
+                "Primary crimson CTA text must satisfy WCAG AA contrast");
+        require(contrast(p.error_text, p.error_bg) >= 7.0,
+                "Error toast text must exceed WCAG AAA contrast");
+    }
     for (const float top : {210.f, 270.f, 292.f}) {
         const int count = list_rows(top);
         const auto last = row(count - 1, top), next = row(count, top);

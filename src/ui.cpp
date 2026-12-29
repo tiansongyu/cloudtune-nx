@@ -8,23 +8,12 @@
 
 namespace netease {
 namespace {
-// Obsidian Acoustic Design System — Cupertino Hi-Fi Craft for Switch OLED & TV
-const NVGcolor kBg = nvgRGB(10, 10, 12);
-const NVGcolor kSidebar = nvgRGB(16, 16, 20);
-const NVGcolor kPanel = nvgRGB(22, 22, 27);
-const NVGcolor kRaised = nvgRGB(33, 33, 40);
-const NVGcolor kDock = nvgRGB(19, 19, 24);
-const NVGcolor kFooter = nvgRGB(13, 13, 16);
-const NVGcolor kWhite = nvgRGB(245, 245, 247);
-const NVGcolor kMuted = nvgRGB(152, 152, 162);
-const NVGcolor kSubtle = nvgRGB(104, 104, 114);
-const NVGcolor kRed = nvgRGB(250, 45, 72);
-const NVGcolor kSelText = nvgRGB(255, 77, 100);
-const NVGcolor kSelBg = nvgRGBA(250, 45, 72, 34);
-const NVGcolor kHairline = nvgRGBA(255, 255, 255, 18);
-const NVGcolor kHairlineStrong = nvgRGBA(255, 255, 255, 42);
-const NVGcolor kMint = nvgRGB(50, 215, 75);
-const NVGcolor kAmber = nvgRGB(255, 184, 77);
+// Obsidian Acoustic (Dark) & Cupertino Daylight (Light) — Hi-Fi Craft for Switch OLED & TV
+NVGcolor nvg(ui::Rgba c) { return nvgRGBA(c.r, c.g, c.b, c.a); }
+NVGcolor nvg_alpha(ui::Rgba c, float scale) {
+    return nvgRGBA(c.r, c.g, c.b,
+                   static_cast<unsigned char>(std::clamp(float(c.a) * scale, 0.f, 255.f)));
+}
 
 constexpr const char *kLabels[] = {"发现", "排行榜", "搜索", "资料库", "正在播放", "队列", "账号", "设置"};
 enum SettingRow {
@@ -34,6 +23,7 @@ enum SettingRow {
     AirplaySetting,
     PerformanceSetting,
     KeepAwakeSetting,
+    ThemeSetting,
     VipBadgeSetting,
     StopSetting,
     ExitSetting,
@@ -104,25 +94,28 @@ void stroke_rect(NVGcontext *v, float x, float y, float w, float h, float r, NVG
     else nvgRect(v, x + .5f, y + .5f, w - 1.f, h - 1.f);
     nvgStrokeColor(v, c); nvgStrokeWidth(v, sw); nvgStroke(v);
 }
-void glass_panel(NVGcontext *v, float x, float y, float w, float h, float r, NVGcolor fill, NVGcolor rim = kHairline) {
+void glass_panel(NVGcontext *v, float x, float y, float w, float h, float r, NVGcolor fill, NVGcolor rim) {
     rect(v, x, y, w, h, fill, r);
     stroke_rect(v, x, y, w, h, r, rim, 1.f);
 }
-void vip_badge(NVGcontext *v, float x, float y, float w = 32.f, float h = 16.f, float sz = 10.f) {
+void vip_badge(NVGcontext *v, const ui::ThemePalette &p, float x, float y, float w = 32.f,
+               float h = 16.f, float sz = 10.f) {
     const float r = std::max(3.f, h * .25f);
-    glass_panel(v, x, y, w, h, r, nvgRGBA(255, 184, 77, 34), nvgRGBA(255, 184, 77, 138));
+    glass_panel(v, x, y, w, h, r, nvg(p.vip_bg), nvg(p.vip_rim));
     nvgSave(v);
     nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
     nvgFontSize(v, sz);
     nvgTextAlign(v, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-    nvgFillColor(v, kAmber);
+    nvgFillColor(v, nvg(p.vip_text));
     nvgText(v, x + w * .5f, y + h * .5f + .5f, "VIP", nullptr);
     nvgRestore(v);
 }
-void soft_shadow(NVGcontext *v, float x, float y, float w, float h, float r, float blur = 22.f, unsigned char alpha = 120) {
+void soft_shadow(NVGcontext *v, const ui::ThemePalette &p, float x, float y, float w, float h,
+                 float r, float blur = 22.f, unsigned char alpha = 120) {
+    const auto a = static_cast<unsigned char>(std::clamp(float(alpha) * p.shadow_scale, 0.f, 255.f));
     nvgBeginPath(v);
     nvgRect(v, x - blur, y - blur, w + blur * 2, h + blur * 2 + 8);
-    nvgFillPaint(v, nvgBoxGradient(v, x, y + 6, w, h, r, blur, nvgRGBA(0, 0, 0, alpha), nvgRGBA(0, 0, 0, 0)));
+    nvgFillPaint(v, nvgBoxGradient(v, x, y + 6, w, h, r, blur, nvgRGBA(0, 0, 0, a), nvgRGBA(0, 0, 0, 0)));
     nvgFill(v);
 }
 void fill_paint(NVGcontext *v, float x, float y, float w, float h, float r, NVGpaint p) {
@@ -136,7 +129,7 @@ void line(NVGcontext *v, float x, float y, float x2, float y2, NVGcolor c, float
     nvgBeginPath(v); nvgMoveTo(v, x, y); nvgLineTo(v, x2, y2);
     nvgStrokeColor(v, c); nvgStrokeWidth(v, w); nvgStroke(v);
 }
-void play_icon(NVGcontext *v, float x, float y, bool paused, float sz = 15, NVGcolor c = kWhite) {
+void play_icon(NVGcontext *v, float x, float y, bool paused, float sz, NVGcolor c) {
     if (!paused) {
         const float bw = std::max(3.5f, sz * .26f);
         rect(v, x - sz * .36f, y - sz * .5f, bw, sz, c, 1.5f);
@@ -149,10 +142,10 @@ void play_icon(NVGcontext *v, float x, float y, bool paused, float sz = 15, NVGc
         nvgClosePath(v); nvgFillColor(v, c); nvgFill(v);
     }
 }
-void skip_icon(NVGcontext *v, float x, float y, bool next) {
+void skip_icon(NVGcontext *v, float x, float y, bool next, NVGcolor c) {
     nvgSave(v); nvgTranslate(v, x, y); if (!next) nvgScale(v, -1, 1);
-    play_icon(v, -2.5f, 0, true, 14, kWhite);
-    rect(v, 7, -7, 2.2f, 14, kWhite, 1.1f);
+    play_icon(v, -2.5f, 0, true, 14, c);
+    rect(v, 7, -7, 2.2f, 14, c, 1.1f);
     nvgRestore(v);
 }
 void nav_icon(NVGcontext *v, int page, float x, float y, NVGcolor c) {
@@ -170,11 +163,44 @@ void nav_icon(NVGcontext *v, int page, float x, float y, NVGcolor c) {
     nvgRestore(v);
 }
 
+void configure_borealis_theme(brls::Theme &theme, const ui::ThemePalette &p) {
+    theme.addColor("brls/clear", nvg(p.bg));
+    theme.addColor("brls/background", nvg(p.panel));
+    theme.addColor("brls/text", nvg(p.ink));
+    theme.addColor("brls/text_disabled", nvg(p.subtle));
+    theme.addColor("brls/backdrop", nvg(p.modal_backdrop));
+    theme.addColor("brls/click_pulse", nvg(p.press_flash));
+    theme.addColor("brls/accent", nvg(p.sel_text));
+    theme.addColor("brls/highlight/background", nvg(p.focus_fill));
+    theme.addColor("brls/highlight/color1", nvg(p.focus_ring.with_alpha(255)));
+    theme.addColor("brls/highlight/color2", nvg(p.red));
+    theme.addColor("brls/applet_frame/separator", nvg(p.hairline));
+    theme.addColor("brls/sidebar/background", nvg(p.sidebar));
+    theme.addColor("brls/sidebar/active_item", nvg(p.sel_text));
+    theme.addColor("brls/sidebar/separator", nvg(p.hairline));
+    theme.addColor("brls/header/border", nvg(p.hairline));
+    theme.addColor("brls/header/rectangle", nvg(p.muted));
+    theme.addColor("brls/header/subtitle", nvg(p.muted));
+    theme.addColor("brls/list/listItem_value_color", nvg(p.sel_text));
+    theme.addColor("brls/button/primary_enabled_background", nvg(p.red));
+    theme.addColor("brls/button/primary_disabled_background", nvg(p.control));
+    theme.addColor("brls/button/primary_enabled_text", nvg(p.on_accent));
+    theme.addColor("brls/button/primary_disabled_text", nvg(p.subtle));
+    theme.addColor("brls/button/default_enabled_background", nvg(p.control));
+    theme.addColor("brls/button/default_disabled_background", nvg(p.control));
+    theme.addColor("brls/button/default_enabled_text", nvg(p.ink));
+    theme.addColor("brls/button/default_disabled_text", nvg(p.subtle));
+    theme.addColor("brls/button/highlight_enabled_text", nvg(p.sel_text));
+    theme.addColor("brls/button/highlight_disabled_text", nvg(p.subtle));
+    theme.addColor("brls/button/enabled_border_color", nvg(p.hairline_strong));
+    theme.addColor("brls/button/disabled_border_color", nvg(p.hairline));
+}
+
 class MusicDropdown : public brls::Dropdown {
     bool reduced_;
   public:
     MusicDropdown(const std::string &title, const std::vector<std::string> &values, int selected,
-                  std::function<void(int)> dismiss, bool reduced)
+                  std::function<void(int)> dismiss, bool reduced, const ui::ThemePalette &p)
         : Dropdown(title, values, [](int) {}, selected, std::move(dismiss)), reduced_(reduced) {
         auto *content = dynamic_cast<brls::Box *>(getView("brls/dropdown/content"));
         auto *header = dynamic_cast<brls::Box *>(getView("brls/dropdown/header"));
@@ -182,12 +208,12 @@ class MusicDropdown : public brls::Dropdown {
         content->getParent()->setJustifyContent(brls::JustifyContent::CENTER);
         content->getParent()->setAlignItems(brls::AlignItems::CENTER);
         content->setWidth(680); content->setHeight(std::min(568.f, 180.f + values.size() * 60.f)); content->setCornerRadius(18);
-        content->setBackgroundColor(kPanel);
-        header->setHeight(68); header->setMargins(0, 0, 0, 0); header->setPadding(16, 28, 16, 28); header->setLineColor(kHairline);
+        content->setBackgroundColor(nvg(p.panel));
+        header->setHeight(68); header->setMargins(0, 0, 0, 0); header->setPadding(16, 28, 16, 28); header->setLineColor(nvg(p.hairline));
         recycler->setPadding(10, 24, 10, 24);
         for (auto *child : getChildren()) if (dynamic_cast<brls::BottomBar *>(child)) child->setVisibility(brls::Visibility::GONE);
         auto *hint = new brls::Label();
-        hint->setText("B 返回    A 确认"); hint->setFontSize(13); hint->setTextColor(kSubtle);
+        hint->setText("B 返回    A 确认"); hint->setFontSize(13); hint->setTextColor(nvg(p.subtle));
         hint->setHeight(42); hint->setMarginLeft(28);
         content->addView(hint);
     }
@@ -218,6 +244,8 @@ MusicView::MusicView(Model &m, Player &p, ota::Updater *updater, SwitchPerforman
                     performance_mode_ = it->get<bool>();
                 if (auto it = prefs.find("keep_awake_mode"); it != prefs.end() && it->is_string())
                     keep_awake_mode_ = parse_keep_awake_mode(it->get<std::string>());
+                if (auto it = prefs.find("theme_mode"); it != prefs.end() && it->is_string())
+                    theme_mode_ = ui::parse_theme_mode(it->get<std::string>());
                 if (auto it = prefs.find("vip_badge_mode"); it != prefs.end() && it->is_string())
                     vip_badge_mode_ = parse_vip_mode(it->get<std::string>());
             }
@@ -243,13 +271,9 @@ MusicView::MusicView(Model &m, Player &p, ota::Updater *updater, SwitchPerforman
         ota_status_ = ota_->status();
         ota_auto_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     }
-    auto &theme = brls::Theme::getDarkTheme();
-    theme.addColor("brls/background", kBg); theme.addColor("brls/text", kWhite);
-    theme.addColor("brls/highlight/color1", kWhite); theme.addColor("brls/highlight/color2", kWhite);
-    theme.addColor("brls/accent", kSelText); theme.addColor("brls/list/listItem_value_color", kSelText);
-    theme.addColor("brls/button/primary_enabled_background", kRed);
-    theme.addColor("brls/button/primary_enabled_text", kWhite);
-    theme.addColor("brls/button/highlight_enabled_text", kSelText);
+    configure_borealis_theme(brls::Theme::getDarkTheme(), ui::theme_palette(ui::ThemeMode::Dark));
+    configure_borealis_theme(brls::Theme::getLightTheme(), ui::theme_palette(ui::ThemeMode::Light));
+    apply_borealis_theme();
     playback_.volume_permille = NCM_VOLUME_DEFAULT;
     last_frame_ = last_poll_ = last_qr_ = std::chrono::steady_clock::now();
     last_poll_ -= std::chrono::seconds(1); last_airplay_poll_ = last_poll_;
@@ -485,19 +509,21 @@ float MusicView::text(NVGcontext *v, float x, float y, float sz, NVGcolor c, con
     return std::clamp(drawn_w, 0.f, std::max(0.f, w));
 }
 void MusicView::button(NVGcontext *v, float x, float y, float w, const std::string &title, bool selected) {
+    const auto &p = palette();
     const float h = 44.f, r = 11.f;
     if (selected) {
-        glass_panel(v, x, y, w, h, r, kRed, nvgRGBA(255, 255, 255, 48));
-        text(v, x + 16, y + 28, 15, kWhite, title, w - 32);
+        glass_panel(v, x, y, w, h, r, nvg(p.red), nvgRGBA(255, 255, 255, 48));
+        text(v, x + 16, y + 28, 15, nvg(p.on_accent), title, w - 32);
     } else {
-        glass_panel(v, x, y, w, h, r, kRaised, kHairline);
-        text(v, x + 16, y + 28, 15, kWhite, title, w - 32);
+        glass_panel(v, x, y, w, h, r, nvg(p.control), nvg(p.hairline));
+        text(v, x + 16, y + 28, 15, nvg(p.ink), title, w - 32);
     }
 }
 void MusicView::options(const std::string &title, const std::vector<std::string> &values,
                         std::function<void(int)> f, int selected) {
+    apply_borealis_theme();
     brls::Application::pushActivity(new brls::Activity(new MusicDropdown(
-        title, values, selected, [f](int i) { if (i >= 0) f(i); }, reduced_motion_)));
+        title, values, selected, [f](int i) { if (i >= 0) f(i); }, reduced_motion_, palette())));
 }
 void MusicView::switch_page(Page p) {
     const auto s = model_.snapshot();
@@ -535,6 +561,7 @@ bool MusicView::save_preferences() {
                  {"safe_scale", safe_scale_},
                  {"performance_mode", performance_mode_},
                  {"keep_awake_mode", keep_awake_mode_id(keep_awake_mode_)},
+                 {"theme_mode", ui::theme_mode_id(theme_mode_)},
                  {"vip_badge_mode", vip_mode_id(vip_badge_mode_)}}.dump(2));
         model_.report("界面偏好已保存");
         return true;
@@ -542,6 +569,20 @@ bool MusicView::save_preferences() {
         model_.report("界面偏好保存失败，本次仍然生效");
         return false;
     }
+}
+void MusicView::apply_borealis_theme() {
+    if (auto *platform = brls::Application::getPlatform()) {
+        platform->setThemeVariant(theme_mode_ == ui::ThemeMode::Light
+                                      ? brls::ThemeVariant::LIGHT
+                                      : brls::ThemeVariant::DARK);
+    }
+}
+void MusicView::set_theme_mode(ui::ThemeMode mode) {
+    theme_mode_ = mode;
+    apply_borealis_theme();
+    if (!save_preferences()) return;
+    model_.report(mode == ui::ThemeMode::Light ? "主题风格已切换为明亮"
+                                               : "主题风格已切换为暗黑");
 }
 void MusicView::set_vip_badge_mode(ui::VipBadgeMode mode) {
     vip_badge_mode_ = mode;
@@ -750,6 +791,14 @@ void MusicView::activate() {
                                                    : KeepAwakeMode::WhilePlaying);
                     },
                     static_cast<int>(keep_awake_mode_));
+        }
+        else if (selection_ == ThemeSetting) {
+            options("主题风格",
+                    {"暗黑（默认 · 适合夜间与 OLED 屏幕）", "明亮（清爽浅色 · 适合白天与强光环境）"},
+                    [this](int i) {
+                        set_theme_mode(i == 1 ? ui::ThemeMode::Light : ui::ThemeMode::Dark);
+                    },
+                    static_cast<int>(theme_mode_));
         }
         else if (selection_ == VipBadgeSetting) {
             options("VIP 曲目标识 · 会员默认关闭，非会员默认开启",
@@ -1068,29 +1117,34 @@ int MusicView::cover_texture(NVGcontext *v, const Snapshot &s, const std::string
     return tex.id;
 }
 void MusicView::cover(NVGcontext *v, const Snapshot &s, const std::string &url, float x, float y, float sz, float r) {
+    const auto &p = palette();
     if (const int tex = cover_texture(v, s, url); tex > 0) {
         fill_paint(v, x, y, sz, sz, r, nvgImagePattern(v, x, y, sz, sz, 0, tex, 1));
     } else {
-        fill_paint(v, x, y, sz, sz, r, nvgLinearGradient(v, x, y, x + sz, y + sz, nvgRGB(36, 36, 44), nvgRGB(20, 20, 25)));
+        fill_paint(v, x, y, sz, sz, r,
+                   nvgLinearGradient(v, x, y, x + sz, y + sz, nvg(p.cover_grad_start), nvg(p.cover_grad_end)));
         nvgBeginPath(v); nvgCircle(v, x + sz * .5f, y + sz * .5f, sz * .30f);
-        nvgStrokeColor(v, nvgRGBA(255, 255, 255, 22)); nvgStrokeWidth(v, 1.f); nvgStroke(v);
-        circle(v, x + sz * .5f, y + sz * .5f, sz * .13f, kRed);
-        circle(v, x + sz * .5f, y + sz * .5f, sz * .035f, kBg);
+        nvgStrokeColor(v, nvg(p.cover_ring)); nvgStrokeWidth(v, 1.f); nvgStroke(v);
+        circle(v, x + sz * .5f, y + sz * .5f, sz * .13f, nvg(p.red));
+        circle(v, x + sz * .5f, y + sz * .5f, sz * .035f, nvg(p.cover_center));
     }
-    stroke_rect(v, x, y, sz, sz, r, nvgRGBA(255, 255, 255, 24), 1.f);
+    stroke_rect(v, x, y, sz, sz, r, nvg(p.hairline_strong), 1.f);
 }
 void MusicView::vinyl(NVGcontext *v, const Snapshot &s, float x, float y, float r) {
+    const auto &p = palette();
     // Deep acoustic platter shadow
     nvgBeginPath(v); nvgCircle(v, x, y + 16, r + 24);
-    nvgFillPaint(v, nvgRadialGradient(v, x, y + 16, r * .62f, r + 28, nvgRGBA(0, 0, 0, 200), nvgRGBA(0, 0, 0, 0)));
+    nvgFillPaint(v, nvgRadialGradient(v, x, y + 16, r * .62f, r + 28,
+                                      nvgRGBA(0, 0, 0, p.turntable_shadow_alpha), nvgRGBA(0, 0, 0, 0)));
     nvgFill(v);
-    // Machined anodized titanium platter ring
-    circle(v, x, y, r + 3.5f, nvgRGB(38, 38, 46));
+    // Machined anodized platter ring
+    circle(v, x, y, r + 3.5f, nvg(p.turntable_bezel));
     nvgBeginPath(v); nvgCircle(v, x, y, r + 3.f);
-    nvgStrokePaint(v, nvgLinearGradient(v, x - r, y - r, x + r, y + r, nvgRGBA(255, 255, 255, 58), nvgRGBA(255, 255, 255, 10)));
+    nvgStrokePaint(v, nvgLinearGradient(v, x - r, y - r, x + r, y + r,
+                                        nvg(p.turntable_bezel_rim), nvg_alpha(p.turntable_bezel_rim, .2f)));
     nvgStrokeWidth(v, 1.2f); nvgStroke(v);
     // Matte obsidian vinyl disc
-    circle(v, x, y, r, nvgRGB(8, 8, 10));
+    circle(v, x, y, r, nvgRGB(10, 10, 13));
     nvgStrokeWidth(v, .65f);
     for (float gr = r * .43f; gr < r - 5; gr += 3.5f) {
         nvgBeginPath(v); nvgCircle(v, x, y, gr);
@@ -1114,139 +1168,145 @@ void MusicView::vinyl(NVGcontext *v, const Snapshot &s, float x, float y, float 
     nvgSave(v); nvgGlobalAlpha(v, fade); cover(v, s, art, -lbl, -lbl, lbl * 2, lbl); nvgRestore(v);
     // Machined aluminum spindle hub
     circle(v, 0, 0, 10.5f, nvgRGB(218, 218, 224));
-    circle(v, 0, 0, 4.2f, kBg);
+    circle(v, 0, 0, 4.2f, nvg(p.bg));
     nvgRestore(v);
     // Articulated brushed-titanium tonearm
     nvgSave(v); nvgTranslate(v, x + r * .92f, y - r * .92f); nvgRotate(v, tonearm_);
-    // Shadow under arm
-    line(v, 2, 4, -28, 79, nvgRGBA(0, 0, 0, 90), 8);
-    line(v, -28, 79, -44, 158, nvgRGBA(0, 0, 0, 90), 5);
+    const auto arm_sh = static_cast<unsigned char>(std::clamp(90.f * p.shadow_scale + 18.f, 24.f, 90.f));
+    line(v, 2, 4, -28, 79, nvgRGBA(0, 0, 0, arm_sh), 8);
+    line(v, -28, 79, -44, 158, nvgRGBA(0, 0, 0, arm_sh), 5);
     // Counterweight behind pivot
-    rect(v, -6, -34, 14, 22, nvgRGB(74, 74, 84), 4);
-    stroke_rect(v, -6, -34, 14, 22, 4, nvgRGBA(255, 255, 255, 36), .8f);
+    rect(v, -6, -34, 14, 22, nvgRGB(88, 88, 98), 4);
+    stroke_rect(v, -6, -34, 14, 22, 4, nvg(p.hairline_strong), .8f);
     // Main wand
     line(v, 0, 0, -28, 75, nvgRGB(152, 152, 162), 6.5f);
-    line(v, -28, 75, -45, 152, nvgRGB(206, 206, 214), 4.5f);
+    line(v, -28, 75, -45, 152, nvgRGB(196, 196, 206), 4.5f);
     // Headshell & crimson stylus indicator
-    rect(v, -55, 144, 18, 34, nvgRGB(228, 228, 234), 4);
-    rect(v, -52, 170, 12, 4, kRed, 2);
+    rect(v, -55, 144, 18, 34, nvgRGB(218, 218, 226), 4);
+    stroke_rect(v, -55, 144, 18, 34, 4, nvg(p.hairline_strong), .8f);
+    rect(v, -52, 170, 12, 4, nvg(p.red), 2);
     // Gimbal bearing housing
-    circle(v, 0, 0, 18, nvgRGB(40, 40, 48));
-    nvgBeginPath(v); nvgCircle(v, 0, 0, 18); nvgStrokeColor(v, nvgRGBA(255, 255, 255, 45)); nvgStrokeWidth(v, 1.f); nvgStroke(v);
-    circle(v, 0, 0, 9, nvgRGB(190, 190, 198));
-    circle(v, 0, 0, 3.5f, kBg);
+    circle(v, 0, 0, 18, nvg(p.turntable_gimbal));
+    nvgBeginPath(v); nvgCircle(v, 0, 0, 18); nvgStrokeColor(v, nvg(p.hairline_strong)); nvgStrokeWidth(v, 1.f); nvgStroke(v);
+    circle(v, 0, 0, 9, nvgRGB(182, 182, 192));
+    circle(v, 0, 0, 3.5f, nvg(p.bg));
     nvgRestore(v);
 }
 void MusicView::focus_ring(NVGcontext *v, ui::Rect r, float rad) {
+    const auto &p = palette();
     focus_target_ = r;
     const float a = reduced_motion_ ? 1.f : .65f + .35f * ease(focus_time_, .14f);
     // Soft luminous outer halo
     nvgBeginPath(v); nvgRoundedRect(v, r.x - 5.5f, r.y - 5.5f, r.w + 11.f, r.h + 11.f, rad + 5.5f);
-    nvgStrokeColor(v, nvgRGBA(255, 255, 255, int(36 * a)));
+    nvgStrokeColor(v, nvg_alpha(p.focus_halo, a));
     nvgStrokeWidth(v, 5.f); nvgStroke(v);
-    // Precision titanium-white ring
+    // Precision contrast ring (titanium-white in Dark, anodized-graphite in Light)
     nvgBeginPath(v); nvgRoundedRect(v, r.x - 3.f, r.y - 3.f, r.w + 6.f, r.h + 6.f, rad + 3.f);
-    nvgStrokeColor(v, nvgRGBA(245, 245, 247, int(245 * a)));
+    nvgStrokeColor(v, nvg_alpha(p.focus_ring, a));
     nvgStrokeWidth(v, 2.2f); nvgStroke(v);
-    if (press_time_ < .09f) rect(v, r.x, r.y, r.w, r.h, nvgRGBA(255, 255, 255, 24), rad);
+    if (press_time_ < .09f) rect(v, r.x, r.y, r.w, r.h, nvg(p.press_flash), rad);
 }
 void MusicView::paint_sidebar(NVGcontext *v, const Snapshot &s) {
-    rect(v, 0, 0, 208, ui::MiniTop, kSidebar);
-    line(v, 208, 0, 208, ui::MiniTop, kHairline, 1.f);
+    const auto &p = palette();
+    rect(v, 0, 0, 208, ui::MiniTop, nvg(p.sidebar));
+    line(v, 208, 0, 208, ui::MiniTop, nvg(p.hairline), 1.f);
     if (app_icon_ < 0) app_icon_ = nvgCreateImage(v, BRLS_ASSET("icon/icon.png"), NVG_IMAGE_GENERATE_MIPMAPS);
     if (app_icon_ > 0) {
-        soft_shadow(v, 24, 38, 34, 34, 9, 12.f, 95);
+        soft_shadow(v, p, 24, 38, 34, 34, 9, 12.f, 95);
         fill_paint(v, 24, 38, 34, 34, 9, nvgImagePattern(v, 24, 38, 34, 34, 0, app_icon_, 1));
-        stroke_rect(v, 24, 38, 34, 34, 9, nvgRGBA(255, 255, 255, 36), 1.f);
+        stroke_rect(v, 24, 38, 34, 34, 9, nvg(p.hairline_strong), 1.f);
     }
-    text(v, 68, 56, 19, kWhite, "CloudTune", 132);
-    rect(v, 68, 63, 28, 15, kSelBg, 4);
-    text(v, 74, 74, 10, kSelText, "NX", 22);
-    text(v, 28, 118, 11, kSubtle, "探索", 145);
-    text(v, 28, 285, 11, kSubtle, "资料库", 145);
-    line(v, 24, 456, 184, 456, kHairline, 1.f);
+    text(v, 68, 56, 19, nvg(p.ink), "CloudTune", 132);
+    rect(v, 68, 63, 28, 15, nvg(p.sel_bg), 4);
+    text(v, 74, 74, 10, nvg(p.sel_text), "NX", 22);
+    text(v, 28, 118, 11, nvg(p.subtle), "探索", 145);
+    text(v, 28, 285, 11, nvg(p.subtle), "资料库", 145);
+    line(v, 24, 456, 184, 456, nvg(p.hairline), 1.f);
     for (int i = 0; i < 8; ++i) {
         const auto r = nav_rect(i);
         const bool act = kNavOrder[i] == int(s.page), foc = region_ == ui::Region::Sidebar && i == nav_;
         if (act) {
-            glass_panel(v, r.x, r.y, r.w, r.h, 10, kSelBg, nvgRGBA(250, 45, 72, 62));
-            rect(v, r.x + 2, r.y + 12, 3, 16, kRed, 1.5f);
+            glass_panel(v, r.x, r.y, r.w, r.h, 10, nvg(p.sel_bg), nvg(p.sel_rim));
+            rect(v, r.x + 2, r.y + 12, 3, 16, nvg(p.red), 1.5f);
         } else if (foc) {
-            glass_panel(v, r.x, r.y, r.w, r.h, 10, kRaised, kHairlineStrong);
+            glass_panel(v, r.x, r.y, r.w, r.h, 10, nvg(p.focus_fill), nvg(p.hairline_strong));
         }
-        const auto col = act ? kSelText : foc ? kWhite : kMuted;
+        const auto col = nvg(act ? p.sel_text : foc ? p.ink : p.muted);
         nav_icon(v, kNavOrder[i], 44, r.y + 20, col);
         text(v, 66, r.y + 26, 15, col, kNavOrder[i] == int(Page::Account) && s.user_id ? s.nickname : kLabels[kNavOrder[i]], 114);
         if (foc) focus_ring(v, r, 10);
     }
 }
 void MusicView::paint_list(NVGcontext *v, const Snapshot &s) {
+    const auto &p = palette();
     const auto ctrls = headers(s);
     if (s.collection) {
-        soft_shadow(v, 248, 70, 148, 148, 14, 24.f, 140);
+        soft_shadow(v, p, 248, 70, 148, 148, 14, 24.f, 140);
         cover(v, s, collection_cover_.empty() && !s.items.empty() ? s.items.front().cover : collection_cover_, 248, 70, 148, 14);
-        text(v, 420, 88, 12, kSelText, s.collection_kind == MediaKind::Album ? "专辑" : "歌单", 700);
-        text(v, 420, 128, 30, kWhite, s.title, 808);
-        text(v, 420, 156, 14, kMuted, s.subtitle, 808);
-        line(v, 248, 232, 1240, 232, kHairline, 1.f);
-        text(v, 248, 255, 13, kSubtle, "曲目  ·  " + std::to_string(s.items.size()) + (s.more ? "+" : ""), 600);
-        text(v, 1164, 255, 12, kSubtle, "时长", 70);
+        text(v, 420, 88, 12, nvg(p.sel_text), s.collection_kind == MediaKind::Album ? "专辑" : "歌单", 700);
+        text(v, 420, 128, 30, nvg(p.ink), s.title, 808);
+        text(v, 420, 156, 14, nvg(p.muted), s.subtitle, 808);
+        line(v, 248, 232, 1240, 232, nvg(p.hairline), 1.f);
+        text(v, 248, 255, 13, nvg(p.subtle), "曲目  ·  " + std::to_string(s.items.size()) + (s.more ? "+" : ""), 600);
+        text(v, 1164, 255, 12, nvg(p.subtle), "时长", 70);
     } else if (s.page == Page::Discover) {
-        // Anodized Acoustic Feature Banner — pure music, zero clip-art
-        soft_shadow(v, 248, 112, 992, 112, 18, 22.f, 120);
+        // Acoustic Feature Banner — pure music, zero clip-art
+        soft_shadow(v, p, 248, 112, 992, 112, 18, 22.f, 120);
         nvgSave(v); nvgIntersectScissor(v, 248, 112, 992, 112);
         fill_paint(v, 248, 112, 992, 112, 18,
-                   nvgLinearGradient(v, 248, 112, 1240, 224, nvgRGB(28, 20, 25), nvgRGB(18, 18, 24)));
+                   nvgLinearGradient(v, 248, 112, 1240, 224, nvg(p.banner_start), nvg(p.banner_end)));
         fill_paint(v, 248, 112, 992, 112, 18,
-                   nvgRadialGradient(v, 1120, 168, 20, 360, nvgRGBA(250, 45, 72, 48), nvgRGBA(250, 45, 72, 0)));
+                   nvgRadialGradient(v, 1120, 168, 20, 360, nvg(p.banner_glow), nvg(p.banner_glow.with_alpha(0))));
         // Precision concentric acoustic rings on the right
         for (int ring = 0; ring < 5; ++ring) {
             nvgBeginPath(v); nvgCircle(v, 1135, 168, 42.f + ring * 26.f);
-            nvgStrokeColor(v, nvgRGBA(255, 255, 255, 24 - ring * 4));
+            nvgStrokeColor(v, nvg_alpha(p.banner_ring, 1.f - ring * .16f));
             nvgStrokeWidth(v, 1.f); nvgStroke(v);
         }
-        // Subtle ambient album mosaic on the right with obsidian vignette
+        // Subtle ambient album mosaic on the right with soft vignette
         if (grid(s) && s.items.size() >= 3) {
             for (int m = 2; m >= 0; --m) {
                 const float mx = 948.f + m * 76.f, my = 126.f + (m == 1 ? -4.f : 4.f);
-                soft_shadow(v, mx, my, 84, 84, 11, 16.f, 140);
+                soft_shadow(v, p, mx, my, 84, 84, 11, 16.f, 140);
                 cover(v, s, s.items[m].cover, mx, my, 84, 11);
             }
             fill_paint(v, 900, 112, 110, 112, 0,
-                       nvgLinearGradient(v, 900, 112, 995, 112, nvgRGBA(24, 19, 24, 210), nvgRGBA(24, 19, 24, 0)));
+                       nvgLinearGradient(v, 900, 112, 995, 112, nvg(p.banner_vignette),
+                                         nvg(p.banner_vignette.with_alpha(0))));
         } else {
             // Calm acoustic pulse bars
             static constexpr float kBars[] = {24, 42, 60, 36, 54, 72, 46, 28, 48, 32};
             for (int b = 0; b < 10; ++b) {
                 const float bh = kBars[b];
                 rect(v, 976.f + b * 22.f, 168.f - bh * .5f, 6.f, bh,
-                     b == 5 ? kRed : nvgRGBA(255, 255, 255, 36), 3.f);
+                     nvg(b == 5 ? p.red : p.banner_bar_idle), 3.f);
             }
         }
         nvgRestore(v);
-        stroke_rect(v, 248, 112, 992, 112, 18, nvgRGBA(255, 255, 255, 26), 1.f);
-        text(v, 280, 152, 24, kWhite, "每日推荐", 360);
-        text(v, 280, 178, 13, kMuted, "依据你的聆听品味，每天清晨更新", 420);
-        rect(v, 520, 146, 136, 44, kWhite, 22);
-        play_icon(v, 546, 168, true, 11, kBg);
-        text(v, 564, 174, 15, kBg, "立即播放", 84);
-        text(v, 248, 266, 20, kWhite, s.title.empty() ? "精选歌单" : s.title, 600);
+        stroke_rect(v, 248, 112, 992, 112, 18, nvg(p.hairline_strong), 1.f);
+        text(v, 280, 152, 24, nvg(p.ink), "每日推荐", 360);
+        text(v, 280, 178, 13, nvg(p.muted), "依据你的聆听品味，每天清晨更新", 420);
+        rect(v, 520, 146, 136, 44, nvg(p.banner_cta_bg), 22);
+        play_icon(v, 546, 168, true, 11, nvg(p.banner_cta_fg));
+        text(v, 564, 174, 15, nvg(p.banner_cta_fg), "立即播放", 84);
+        text(v, 248, 266, 20, nvg(p.ink), s.title.empty() ? "精选歌单" : s.title, 600);
     } else {
         const char *hd = s.page == Page::Queue ? "接下来播放" : s.page == Page::Search ? "搜索结果"
                        : s.page == Page::Charts ? "实时榜单" : "我的收藏";
-        text(v, 248, 198, 20, kWhite, hd, 740);
-        if (!s.items.empty()) text(v, 1104, 198, 12, kSubtle, std::to_string(s.items.size()) + (s.more ? "+ 项" : " 项"), 136);
+        text(v, 248, 198, 20, nvg(p.ink), hd, 740);
+        if (!s.items.empty()) text(v, 1104, 198, 12, nvg(p.subtle), std::to_string(s.items.size()) + (s.more ? "+ 项" : " 项"), 136);
     }
     for (size_t i = 0; i < ctrls.size(); ++i) {
         const auto &[r, lbl] = ctrls[i];
         const bool is_foc = region_ == ui::Region::Header && header_ == int(i);
         if (s.page == Page::Discover && !s.collection) {
             if (i > 0) {
-                glass_panel(v, r.x, r.y, r.w, r.h, 18, is_foc ? kRaised : kPanel, is_foc ? kHairlineStrong : kHairline);
+                glass_panel(v, r.x, r.y, r.w, r.h, 18, nvg(is_foc ? p.focus_fill : p.panel),
+                            nvg(is_foc ? p.hairline_strong : p.hairline));
                 nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
                 nvgFontSize(v, 13);
                 const float tw = nvgTextBounds(v, 0, 0, lbl.c_str(), nullptr, nullptr);
-                text(v, r.x + std::max(10.f, (r.w - tw) * .5f), r.y + 23, 13, is_foc ? kWhite : kMuted, lbl, r.w - 16);
+                text(v, r.x + std::max(10.f, (r.w - tw) * .5f), r.y + 23, 13, nvg(is_foc ? p.ink : p.muted), lbl, r.w - 16);
             }
             if (is_foc) focus_ring(v, r, 18.f);
         } else {
@@ -1258,21 +1318,21 @@ void MusicView::paint_list(NVGcontext *v, const Snapshot &s) {
         if (s.busy) {
             for (int i = 0; i < 4; ++i) {
                 const float lx = 248 + i * 258.f;
-                glass_panel(v, lx, 296, 218, 218, 12, kPanel, kHairline);
-                rect(v, lx, 526, 156, 12, kRaised, 6);
-                rect(v, lx, 548, 98, 10, kPanel, 5);
+                glass_panel(v, lx, 296, 218, 218, 12, nvg(p.panel), nvg(p.hairline));
+                rect(v, lx, 526, 156, 12, nvg(p.control), 6);
+                rect(v, lx, 548, 98, 10, nvg(p.panel), 5);
             }
             if (region_ == ui::Region::Content) focus_ring(v, {248, 296, 218, 218}, 12);
-            text(v, 668, 412, 16, kMuted, "正在加载音乐…", 300);
+            text(v, 668, 412, 16, nvg(p.muted), "正在加载音乐…", 300);
         } else {
-            circle(v, 744, 316, 42, kPanel);
-            nvgBeginPath(v); nvgCircle(v, 744, 316, 42); nvgStrokeColor(v, kHairline); nvgStrokeWidth(v, 1.f); nvgStroke(v);
-            circle(v, 744, 316, 16, kSelBg);
-            circle(v, 744, 316, 5, kRed);
-            text(v, 480, 392, 22, kWhite, !s.error.empty() ? "暂时无法加载音乐"
+            circle(v, 744, 316, 42, nvg(p.panel));
+            nvgBeginPath(v); nvgCircle(v, 744, 316, 42); nvgStrokeColor(v, nvg(p.hairline)); nvgStrokeWidth(v, 1.f); nvgStroke(v);
+            circle(v, 744, 316, 16, nvg(p.sel_bg));
+            circle(v, 744, 316, 5, nvg(p.red));
+            text(v, 480, 392, 22, nvg(p.ink), !s.error.empty() ? "暂时无法加载音乐"
                  : s.page == Page::Search ? (s.search_query.empty() ? "搜索你想听的音乐" : "没有找到匹配的结果")
                  : s.page == Page::Queue ? "播放队列为空" : "资料库暂无内容", 680);
-            text(v, 480, 420, 14, kMuted, !s.error.empty() ? s.error
+            text(v, 480, 420, 14, nvg(p.muted), !s.error.empty() ? s.error
                  : s.page == Page::Search ? "输入歌名、艺人或专辑，按 X 切换搜索分类"
                  : s.page == Page::Library && !s.user_id ? "登录网易云音乐账号以同步你的歌单与收藏"
                  : "前往「发现」选择一张歌单开始聆听", 700);
@@ -1290,32 +1350,32 @@ void MusicView::paint_list(NVGcontext *v, const Snapshot &s) {
         if (grid(s)) {
             const auto r = ui::card(k, top);
             if (more) {
-                glass_panel(v, r.x, r.y, 218, 218, 12, kPanel, foc ? kHairlineStrong : kHairline);
-                text(v, r.x + 92, r.y + 124, 40, kMuted, "+", 40);
-                text(v, r.x, r.y + 244, 16, kWhite, "加载更多", 218);
-                text(v, r.x, r.y + 266, 13, kMuted, "按 A 继续浏览", 218);
+                glass_panel(v, r.x, r.y, 218, 218, 12, nvg(p.panel), nvg(foc ? p.hairline_strong : p.hairline));
+                text(v, r.x + 92, r.y + 124, 40, nvg(p.muted), "+", 40);
+                text(v, r.x, r.y + 244, 16, nvg(p.ink), "加载更多", 218);
+                text(v, r.x, r.y + 266, 13, nvg(p.muted), "按 A 继续浏览", 218);
             } else {
                 const auto &m = s.items[i];
                 const float g = foc && !reduced_motion_ ? 3.f * ease(focus_time_, .16f) : 0;
-                soft_shadow(v, r.x - g, r.y - g, 218 + 2 * g, 218 + 2 * g, 12, foc ? 24.f : 14.f, foc ? 155 : 95);
+                soft_shadow(v, p, r.x - g, r.y - g, 218 + 2 * g, 218 + 2 * g, 12, foc ? 24.f : 14.f, foc ? 155 : 95);
                 cover(v, s, m.cover, r.x - g, r.y - g, 218 + 2 * g, 12);
                 if (foc) {
-                    soft_shadow(v, r.x + 168, r.y + 168, 38, 38, 19, 12.f, 140);
-                    circle(v, r.x + 187, r.y + 187, 19, kRed);
-                    play_icon(v, r.x + 188, r.y + 187, true, 12, kWhite);
+                    soft_shadow(v, p, r.x + 168, r.y + 168, 38, 38, 19, 12.f, 140);
+                    circle(v, r.x + 187, r.y + 187, 19, nvg(p.red));
+                    play_icon(v, r.x + 188, r.y + 187, true, 12, nvg(p.on_accent));
                 }
-                text(v, r.x, r.y + 244, 16, kWhite, m.title, 218);
-                text(v, r.x, r.y + 266, 13, kMuted, m.artist.empty() ? std::to_string(m.count) + " 首曲目" : m.artist, 218);
+                text(v, r.x, r.y + 244, 16, nvg(p.ink), m.title, 218);
+                text(v, r.x, r.y + 266, 13, nvg(p.muted), m.artist.empty() ? std::to_string(m.count) + " 首曲目" : m.artist, 218);
             }
             if (foc) focus_ring(v, r, 12);
         } else {
             const auto r = ui::row(k, top);
             const bool playing = !more && !airplay_source(playback_) && s.items[i].id == playback_.track_id;
-            if (foc) glass_panel(v, r.x, r.y, r.w, r.h, 10, kRaised, kHairlineStrong);
-            else if (playing) glass_panel(v, r.x, r.y, r.w, r.h, 10, nvgRGBA(250, 45, 72, 22), nvgRGBA(250, 45, 72, 54));
-            else if (k < vis - 1) line(v, r.x + 52, r.y + r.h + 4, r.x + r.w - 8, r.y + r.h + 4, nvgRGBA(255, 255, 255, 10), 1.f);
+            if (foc) glass_panel(v, r.x, r.y, r.w, r.h, 10, nvg(p.focus_fill), nvg(p.hairline_strong));
+            else if (playing) glass_panel(v, r.x, r.y, r.w, r.h, 10, nvg(p.playing_bg), nvg(p.playing_rim));
+            else if (k < vis - 1) line(v, r.x + 52, r.y + r.h + 4, r.x + r.w - 8, r.y + r.h + 4, nvg(p.row_divider), 1.f);
             if (more) {
-                text(v, r.x + 26, r.y + 31, 16, kWhite, "加载更多结果…", 930);
+                text(v, r.x + 26, r.y + 31, 16, nvg(p.ink), "加载更多结果…", 930);
             } else {
                 const auto &m = s.items[i];
                 if (playing) {
@@ -1323,19 +1383,19 @@ void MusicView::paint_list(NVGcontext *v, const Snapshot &s) {
                     for (int j = 0; j < 3; ++j) {
                         const float h = live ? 6.f + 10.f * (.5f + .5f * std::sin(angle_ * 14.f + j * 1.9f))
                                              : (j == 1 ? 15.f : 9.f);
-                        rect(v, 263 + j * 5.5f, r.y + 33 - h, 3.f, h, kRed, 1.5f);
+                        rect(v, 263 + j * 5.5f, r.y + 33 - h, 3.f, h, nvg(p.red), 1.5f);
                     }
                 } else {
-                    text(v, 262, r.y + 30, 12, kSubtle, std::to_string(i + 1), 34);
+                    text(v, 262, r.y + 30, 12, nvg(p.subtle), std::to_string(i + 1), 34);
                 }
                 cover(v, s, m.cover, 300, r.y + 4, 42, 7);
                 const auto badge = ui::title_badge(640.f, 32.f, 8.f, vip_badge_visible(s) && m.is_vip());
-                const float title_w = text(v, 358, r.y + 23, 16, playing ? kSelText : kWhite, m.title, badge.title_max_width);
+                const float title_w = text(v, 358, r.y + 23, 16, nvg(playing ? p.sel_text : p.ink), m.title, badge.title_max_width);
                 if (badge.show_badge)
-                    vip_badge(v, ui::badge_left(358.f, title_w, badge.title_max_width, 8.f), r.y + 9.f);
-                text(v, 358, r.y + 43, 12, kMuted, m.artist + (m.album.empty() ? "" : " · " + m.album), 640);
-                if (s.likes.count(m.id)) text(v, 1078, r.y + 32, 17, kRed, "♥", 36);
-                text(v, 1154, r.y + 30, 13, kSubtle, duration_text(m.duration_ms), 72);
+                    vip_badge(v, p, ui::badge_left(358.f, title_w, badge.title_max_width, 8.f), r.y + 9.f);
+                text(v, 358, r.y + 43, 12, nvg(p.muted), m.artist + (m.album.empty() ? "" : " · " + m.album), 640);
+                if (s.likes.count(m.id)) text(v, 1078, r.y + 32, 17, nvg(p.red), "♥", 36);
+                text(v, 1154, r.y + 30, 13, nvg(p.subtle), duration_text(m.duration_ms), 72);
             }
             if (foc) focus_ring(v, r, 10);
         }
@@ -1343,11 +1403,12 @@ void MusicView::paint_list(NVGcontext *v, const Snapshot &s) {
     if (total > vis) {
         const float h = grid(s) ? 266.f : ui::RowPitch * (visible_rows(s) - 1) + ui::RowHeight;
         const float th = std::max(24.f, h * vis / total);
-        rect(v, 1256, top, 3, h, nvgRGBA(255, 255, 255, 16), 1.5f);
-        rect(v, 1256, top + (h - th) * std::min(1.f, float(scroll_ * cols) / std::max(1, total - vis)), 3, th, kMuted, 1.5f);
+        rect(v, 1256, top, 3, h, nvg(p.track_bg), 1.5f);
+        rect(v, 1256, top + (h - th) * std::min(1.f, float(scroll_ * cols) / std::max(1, total - vis)), 3, th, nvg(p.muted), 1.5f);
     }
 }
 void MusicView::paint_player(NVGcontext *v, const Snapshot &s, bool full) {
+    const auto &p = palette();
     const bool inc = airplay_source(playback_), paused = playback_.state != NcmPlayback_Playing;
     const bool has = playback_.track_id || inc;
     std::string title = has ? status_text(playback_.title) : "未在播放";
@@ -1361,41 +1422,42 @@ void MusicView::paint_player(NVGcontext *v, const Snapshot &s, bool full) {
         // Subtle Acoustic Room Glow — whisper-soft album wash + dual studio lighting
         if (const int tex = cover_texture(v, s, art); tex > 0) {
             nvgSave(v); nvgIntersectScissor(v, 0, 0, 1280, ui::HintsTop);
-            fill_paint(v, -120, -240, 1520, 1520, 0, nvgImagePattern(v, -120, -240, 1520, 1520, 0, tex, .07f));
+            fill_paint(v, -120, -240, 1520, 1520, 0,
+                       nvgImagePattern(v, -120, -240, 1520, 1520, 0, tex, p.player_wash_alpha));
             fill_paint(v, 0, 0, 1280, ui::HintsTop, 0,
-                       nvgLinearGradient(v, 160, 0, 960, 0, nvgRGBA(10, 10, 12, 160), nvgRGBA(10, 10, 12, 242)));
+                       nvgLinearGradient(v, 160, 0, 960, 0, nvg(p.bg.with_alpha(160)), nvg(p.bg.with_alpha(242))));
             fill_paint(v, 0, 0, 1280, ui::HintsTop, 0,
-                       nvgLinearGradient(v, 0, 340, 0, ui::HintsTop, nvgRGBA(10, 10, 12, 0), nvgRGBA(10, 10, 12, 252)));
+                       nvgLinearGradient(v, 0, 340, 0, ui::HintsTop, nvg(p.bg.with_alpha(0)), nvg(p.bg.with_alpha(252))));
             nvgRestore(v);
         }
         fill_paint(v, 0, 0, 1280, ui::HintsTop, 0,
-                   nvgRadialGradient(v, 289, 336, 40, 520, nvgRGBA(250, 45, 72, 34), nvgRGBA(10, 10, 12, 0)));
+                   nvgRadialGradient(v, 289, 336, 40, 520, nvg(p.sel_bg), nvg(p.bg.with_alpha(0))));
         // Clean floating top controls
-        glass_panel(v, 48, 30, 112, 38, 19, nvgRGBA(255, 255, 255, 12), kHairline);
-        text(v, 76, 54, 15, kWhite, "‹  返回", 72);
+        glass_panel(v, 48, 30, 112, 38, 19, nvg(p.pill_glass), nvg(p.hairline));
+        text(v, 76, 54, 15, nvg(p.ink), "‹  返回", 72);
         const std::string mode_lbl = inc ? "AirPlay · 实时" : playback_.repeat == NcmRepeat_One ? "单曲循环"
                                    : playback_.shuffle ? "随机播放" : playback_.repeat == NcmRepeat_All ? "列表循环" : "顺序播放";
-        glass_panel(v, 1068, 30, 160, 38, 19, nvgRGBA(255, 255, 255, 10), kHairline);
-        circle(v, 1088, 49, 4, inc ? kMint : paused ? kSubtle : kRed);
-        text(v, 1100, 54, 13, kMuted, mode_lbl, 116);
+        glass_panel(v, 1068, 30, 160, 38, 19, nvg(p.pill_glass), nvg(p.hairline));
+        circle(v, 1088, 49, 4, nvg(inc ? p.mint : paused ? p.subtle : p.red));
+        text(v, 1100, 54, 13, nvg(p.muted), mode_lbl, 116);
         // Precision Hi-Fi Turntable
         vinyl(v, s, 289, 332, 204);
         // Track Metadata
-        text(v, 641, 118, 12, kSelText, inc ? "AIRPLAY" : "正在播放", 540);
+        text(v, 641, 118, 12, nvg(p.sel_text), inc ? "AIRPLAY" : "正在播放", 540);
         const auto full_badge = ui::title_badge(560.f, 38.f, 10.f, cur_vip);
-        const float full_title_w = text(v, 641, 166, 36, kWhite, title, full_badge.title_max_width);
+        const float full_title_w = text(v, 641, 166, 36, nvg(p.ink), title, full_badge.title_max_width);
         if (full_badge.show_badge)
-            vip_badge(v, ui::badge_left(641.f, full_title_w, full_badge.title_max_width, 10.f), 144.f, 38.f, 20.f, 11.f);
-        text(v, 643, 200, 16, kMuted, artist, 553);
+            vip_badge(v, p, ui::badge_left(641.f, full_title_w, full_badge.title_max_width, 10.f), 144.f, 38.f, 20.f, 11.f);
+        text(v, 643, 200, 16, nvg(p.muted), artist, 553);
         // Apple Music-Style Spatial Lyrics
         if (inc) {
-            text(v, 643, 308, 25, kWhite, "正在接收 AirPlay 音频", 553);
-            text(v, 643, 348, 16, kMuted, playback_.state == NcmPlayback_Error ? "音频输出异常，请按 X 检查接收设置"
+            text(v, 643, 308, 25, nvg(p.ink), "正在接收 AirPlay 音频", 553);
+            text(v, 643, 348, 16, nvg(p.muted), playback_.state == NcmPlayback_Error ? "音频输出异常，请按 X 检查接收设置"
                  : paused ? "本地音频已暂停" : "音量与进度由发送端设备控制", 553);
-            text(v, 643, 386, 14, kSubtle, "按 L / R 结束投送并切回网易云音乐", 553);
+            text(v, 643, 386, 14, nvg(p.subtle), "按 L / R 结束投送并切回网易云音乐", 553);
         } else if (s.lyrics.empty()) {
-            text(v, 643, 326, 22, kWhite, playback_.track_id ? "纯音乐 / 暂无歌词" : "准备就绪", 553);
-            text(v, 643, 362, 15, kMuted, playback_.track_id ? "静心聆听旋律本身" : "返回浏览并选择任意曲目", 553);
+            text(v, 643, 326, 22, nvg(p.ink), playback_.track_id ? "纯音乐 / 暂无歌词" : "准备就绪", 553);
+            text(v, 643, 362, 15, nvg(p.muted), playback_.track_id ? "静心聆听旋律本身" : "返回浏览并选择任意曲目", 553);
         } else {
             const int act = lyric_index(s.lyrics, playback_.position_ms), first = std::max(0, act - 1);
             nvgSave(v); nvgIntersectScissor(v, 636, 234, 574, 236);
@@ -1405,41 +1467,44 @@ void MusicView::paint_player(NVGcontext *v, const Snapshot &s, bool full) {
                 const int dist = std::abs(i - act);
                 const float alpha = dist == 0 ? 1.f : dist == 1 ? .46f : .22f;
                 nvgSave(v); nvgGlobalAlpha(v, alpha);
-                if (i == act) circle(v, 645, y - 8, 3.5f, kRed);
-                text(v, i == act ? 660.f : 643.f, y, i == act ? 26.f : 20.f, kWhite, ly.substr(0, sep), 544);
+                if (i == act) circle(v, 645, y - 8, 3.5f, nvg(p.red));
+                text(v, i == act ? 660.f : 643.f, y, i == act ? 26.f : 20.f, nvg(p.ink), ly.substr(0, sep), 544);
                 if (sep != std::string::npos)
-                    text(v, i == act ? 660.f : 644.f, y + 23, 13, i == act ? kMuted : kSubtle, ly.substr(sep + 1), 542);
+                    text(v, i == act ? 660.f : 644.f, y + 23, 13, nvg(i == act ? p.muted : p.subtle), ly.substr(sep + 1), 542);
                 nvgRestore(v);
             }
             // Subtle top & bottom lyric viewport fade
-            fill_paint(v, 636, 234, 574, 26, 0, nvgLinearGradient(v, 0, 234, 0, 260, nvgRGBA(10, 10, 12, 180), nvgRGBA(10, 10, 12, 0)));
-            fill_paint(v, 636, 444, 574, 26, 0, nvgLinearGradient(v, 0, 444, 0, 470, nvgRGBA(10, 10, 12, 0), nvgRGBA(10, 10, 12, 210)));
+            fill_paint(v, 636, 234, 574, 26, 0,
+                       nvgLinearGradient(v, 0, 234, 0, 260, nvg(p.bg.with_alpha(180)), nvg(p.bg.with_alpha(0))));
+            fill_paint(v, 636, 444, 574, 26, 0,
+                       nvgLinearGradient(v, 0, 444, 0, 470, nvg(p.bg.with_alpha(0)), nvg(p.bg.with_alpha(210))));
             nvgRestore(v);
         }
         button(v, 641, 484, 310, inc ? "X  AirPlay 接收设置" : s.likes.count(playback_.track_id) ? "X  已喜欢 · 播放选项" : "X  喜欢与播放选项");
-        text(v, 974, 512, 13, kSubtle, "↑ ↓ 调节音量", 226);
-        line(v, 80, 558, 1200, 558, kHairline, 1.f);
+        text(v, 974, 512, 13, nvg(p.subtle), "↑ ↓ 调节音量", 226);
+        line(v, 80, 558, 1200, 558, nvg(p.hairline), 1.f);
     } else {
-        // Frosted Obsidian Mini-Player Dock
-        rect(v, 0, ui::MiniTop, 1280, 84, kDock);
-        line(v, 0, ui::MiniTop, 1280, ui::MiniTop, nvgRGBA(255, 255, 255, 24), 1.f);
+        // Frosted Mini-Player Dock
+        rect(v, 0, ui::MiniTop, 1280, 84, nvg(p.dock));
+        line(v, 0, ui::MiniTop, 1280, ui::MiniTop, nvg(p.dock_divider), 1.f);
         const float fade = reduced_motion_ ? 1.f : ease(cover_time_, .22f);
-        soft_shadow(v, 32, 595, 52, 52, 8, 12.f, 110);
+        soft_shadow(v, p, 32, 595, 52, 52, 8, 12.f, 110);
         if (fade < 1) cover(v, s, previous_artwork_, 32, 595, 52, 8);
         nvgSave(v); nvgGlobalAlpha(v, fade); cover(v, s, art, 32, 595, 52, 8); nvgRestore(v);
         const auto mini_badge = ui::title_badge(295.f, 32.f, 7.f, cur_vip);
-        const float mini_title_w = text(v, 101, 617, 16, kWhite, title, mini_badge.title_max_width);
+        const float mini_title_w = text(v, 101, 617, 16, nvg(p.ink), title, mini_badge.title_max_width);
         if (mini_badge.show_badge)
-            vip_badge(v, ui::badge_left(101.f, mini_title_w, mini_badge.title_max_width, 7.f), 603.f);
-        text(v, 101, 639, 13, kMuted, artist, 295);
+            vip_badge(v, p, ui::badge_left(101.f, mini_title_w, mini_badge.title_max_width, 7.f), 603.f);
+        text(v, 101, 639, 13, nvg(p.muted), artist, 295);
     }
     const auto prev = ui::transport(1, full), play = ui::transport(2, full), next = ui::transport(3, full);
-    skip_icon(v, prev.x + prev.w / 2, prev.y + prev.h / 2, false);
+    skip_icon(v, prev.x + prev.w / 2, prev.y + prev.h / 2, false, nvg(p.ink));
     const float pr = full ? 26.f : 22.f;
-    soft_shadow(v, play.x + play.w / 2 - pr, play.y + play.h / 2 - pr, pr * 2, pr * 2, pr, 14.f, 130);
-    circle(v, play.x + play.w / 2, play.y + play.h / 2, pr, full ? kRed : kWhite);
-    play_icon(v, play.x + play.w / 2 + (paused ? 1.f : 0.f), play.y + play.h / 2, paused, 16, full ? kWhite : kBg);
-    skip_icon(v, next.x + next.w / 2, next.y + next.h / 2, true);
+    soft_shadow(v, p, play.x + play.w / 2 - pr, play.y + play.h / 2 - pr, pr * 2, pr * 2, pr, 14.f, 130);
+    circle(v, play.x + play.w / 2, play.y + play.h / 2, pr, nvg(full ? p.red : p.ink));
+    play_icon(v, play.x + play.w / 2 + (paused ? 1.f : 0.f), play.y + play.h / 2, paused, 16,
+              nvg(full ? p.on_accent : p.cover_center));
+    skip_icon(v, next.x + next.w / 2, next.y + next.h / 2, true, nvg(p.ink));
     if (full) {
         const uint32_t vol = std::min<uint32_t>(playback_.volume_permille, NCM_VOLUME_MAX);
         const bool boosted = vol > 1000;
@@ -1449,24 +1514,25 @@ void MusicView::paint_player(NVGcontext *v, const Snapshot &s, bool full) {
         const std::string vlabel = vol == 0 ? "音量 静音"
                                  : boosted ? ("音量 " + std::to_string(vol / 10) + "% · 增益")
                                            : ("音量 " + std::to_string(vol / 10) + "%");
-        text(v, 88, 598, 12, boosted ? kSelText : kSubtle, vlabel, 160);
-        rect(v, 88, 609, 150, 4, nvgRGBA(255, 255, 255, 24), 2);
-        rect(v, unity_x, 606, 1.5f, 10, nvgRGBA(255, 255, 255, 55), 0.75f);
-        if (base_ratio > 0) rect(v, 88, 609, 150 * base_ratio, 4, kWhite, 2);
-        if (boosted) rect(v, unity_x, 609, 150 * (full_ratio - base_ratio), 4, kRed, 2);
-        circle(v, 88 + 150 * full_ratio, 611, 4.f, boosted ? kRed : kWhite);
+        text(v, 88, 598, 12, nvg(boosted ? p.sel_text : p.subtle), vlabel, 160);
+        rect(v, 88, 609, 150, 4, nvg(p.track_bg), 2);
+        rect(v, unity_x, 606, 1.5f, 10, nvg(p.track_tick), 0.75f);
+        if (base_ratio > 0) rect(v, 88, 609, 150 * base_ratio, 4, nvg(p.ink), 2);
+        if (boosted) rect(v, unity_x, 609, 150 * (full_ratio - base_ratio), 4, nvg(p.red), 2);
+        circle(v, 88 + 150 * full_ratio, 611, 4.f, nvg(boosted ? p.red : p.ink));
         const auto lk = ui::transport(4, true);
-        text(v, lk.x + 15, lk.y + 35, 23, inc ? kSubtle : s.likes.count(playback_.track_id) ? kRed : kMuted, inc ? "—" : "♥", 40);
-        glass_panel(v, 1120, 582, 80, 40, 10, kPanel, kHairline);
-        text(v, 1146, 608, 14, kWhite, "队列", 48);
+        text(v, lk.x + 15, lk.y + 35, 23, nvg(inc ? p.subtle : s.likes.count(playback_.track_id) ? p.red : p.muted), inc ? "—" : "♥", 40);
+        glass_panel(v, 1120, 582, 80, 40, 10, nvg(p.panel), nvg(p.hairline));
+        text(v, 1146, 608, 14, nvg(p.ink), "队列", 48);
     } else {
-        nav_icon(v, 5, 1007, 618, kMuted);
+        nav_icon(v, 5, 1007, 618, nvg(p.muted));
         const auto vc = ui::transport(5, false);
         const bool vc_foc = region_ == ui::Region::Playback && transport_ == 5;
-        glass_panel(v, vc.x, vc.y, vc.w, vc.h, 11, vc_foc ? kRaised : kPanel, vc_foc ? kHairlineStrong : kHairline);
+        glass_panel(v, vc.x, vc.y, vc.w, vc.h, 11, nvg(vc_foc ? p.focus_fill : p.panel),
+                    nvg(vc_foc ? p.hairline_strong : p.hairline));
         const bool bg_ok = player_.background(), bg_wait = player_.waiting_for_background();
-        circle(v, 1056, 606, 3.f, bg_ok ? kMint : bg_wait ? kAmber : kSubtle);
-        text(v, 1064, 610, 11, bg_ok ? kMuted : kSubtle,
+        circle(v, 1056, 606, 3.f, nvg(bg_ok ? p.mint : bg_wait ? p.amber : p.subtle));
+        text(v, 1064, 610, 11, nvg(bg_ok ? p.muted : p.subtle),
              bg_ok ? "后台运行中" : bg_wait ? "后台连接中" : "前台播放", 104);
         const uint32_t vol = std::min<uint32_t>(playback_.volume_permille, NCM_VOLUME_MAX);
         const bool boosted = vol > 1000;
@@ -1474,37 +1540,37 @@ void MusicView::paint_player(NVGcontext *v, const Snapshot &s, bool full) {
         nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
         nvgFontSize(v, 12);
         const float vtw = nvgTextBounds(v, 0, 0, vtxt.c_str(), nullptr, nullptr);
-        text(v, vc.x + vc.w - 10 - vtw, 611, 12, boosted ? kSelText : vol == 0 ? kSubtle : kWhite, vtxt, 56);
+        text(v, vc.x + vc.w - 10 - vtw, 611, 12, nvg(boosted ? p.sel_text : vol == 0 ? p.subtle : p.ink), vtxt, 56);
         const auto vdn = ui::mini_volume_down(), vup = ui::mini_volume_up();
-        rect(v, vdn.x + 2, vdn.y + 3, vdn.w - 4, vdn.h - 6, nvgRGBA(255, 255, 255, 14), 6);
-        text(v, vdn.x + 10, vdn.y + 18, 14, kWhite, "−", 16);
-        rect(v, vup.x + 2, vup.y + 3, vup.w - 4, vup.h - 6, nvgRGBA(255, 255, 255, 14), 6);
-        text(v, vup.x + 10, vup.y + 18, 14, kWhite, "+", 16);
+        rect(v, vdn.x + 2, vdn.y + 3, vdn.w - 4, vdn.h - 6, nvg(p.chip_bg), 6);
+        text(v, vdn.x + 10, vdn.y + 18, 14, nvg(p.ink), "−", 16);
+        rect(v, vup.x + 2, vup.y + 3, vup.w - 4, vup.h - 6, nvg(p.chip_bg), 6);
+        text(v, vup.x + 10, vup.y + 18, 14, nvg(p.ink), "+", 16);
         const float bx = 1084.f, bw = 124.f, by = 629.f;
         const float base_ratio = std::clamp(float(std::min<uint32_t>(vol, 1000)) / float(NCM_VOLUME_MAX), 0.f, 1.f);
         const float full_ratio = std::clamp(float(vol) / float(NCM_VOLUME_MAX), 0.f, 1.f);
         const float unity_x = bx + bw * (1000.f / float(NCM_VOLUME_MAX));
-        rect(v, bx, by, bw, 4, nvgRGBA(255, 255, 255, 24), 2);
-        rect(v, unity_x, by - 2.f, 1.5f, 8.f, nvgRGBA(255, 255, 255, 55), 0.75f);
-        if (base_ratio > 0) rect(v, bx, by, bw * base_ratio, 4, kWhite, 2);
-        if (boosted) rect(v, unity_x, by, bw * (full_ratio - base_ratio), 4, kRed, 2);
-        circle(v, bx + bw * full_ratio, by + 2.f, 3.5f, boosted ? kRed : kWhite);
+        rect(v, bx, by, bw, 4, nvg(p.track_bg), 2);
+        rect(v, unity_x, by - 2.f, 1.5f, 8.f, nvg(p.track_tick), 0.75f);
+        if (base_ratio > 0) rect(v, bx, by, bw * base_ratio, 4, nvg(p.ink), 2);
+        if (boosted) rect(v, unity_x, by, bw * (full_ratio - base_ratio), 4, nvg(p.red), 2);
+        circle(v, bx + bw * full_ratio, by + 2.f, 3.5f, nvg(boosted ? p.red : p.ink));
     }
     const float px = full ? 540.f : 620.f, pw = full ? 550.f : 344.f, py = full ? 611.f : 636.f;
-    text(v, px, py - 14, 12, kSubtle, duration_text(playback_.position_ms), 80);
+    text(v, px, py - 14, 12, nvg(p.subtle), duration_text(playback_.position_ms), 80);
     const std::string right_time = inc ? "实时音频" : duration_text(playback_.duration_ms);
     nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
     nvgFontSize(v, 12);
     const float rtw = nvgTextBounds(v, 0, 0, right_time.c_str(), nullptr, nullptr);
-    text(v, px + pw - rtw, py - 14, 12, kSubtle, right_time, rtw + 4);
-    rect(v, px, py, pw, 4, nvgRGBA(255, 255, 255, 26), 2);
+    text(v, px + pw - rtw, py - 14, 12, nvg(p.subtle), right_time, rtw + 4);
+    rect(v, px, py, pw, 4, nvg(p.track_bg), 2);
     if (inc) {
-        rect(v, px, py, pw, 4, kSelBg, 2);
+        rect(v, px, py, pw, 4, nvg(p.sel_bg), 2);
     } else if (playback_.duration_ms) {
         const float ratio = std::clamp(float(playback_.position_ms) / playback_.duration_ms, 0.f, 1.f);
         const float fw = pw * ratio;
-        rect(v, px, py, fw, 4, kRed, 2);
-        circle(v, px + fw, py + 2.f, full ? 5.5f : 4.f, kWhite);
+        rect(v, px, py, fw, 4, nvg(p.red), 2);
+        circle(v, px + fw, py + 2.f, full ? 5.5f : 4.f, nvg(p.ink));
     }
     if (full) focus_ring(v, play, 26);
     else if (region_ == ui::Region::Playback) focus_ring(v, ui::transport(transport_, false), 10);
@@ -1514,13 +1580,14 @@ void MusicView::paint_player(NVGcontext *v, const Snapshot &s, bool full) {
                          : playback_.state == NcmPlayback_Playing && msg.find("preview") != std::string::npos
                                ? "试听片段 · 完整播放取决于账号权益" : "";
     if (!st.empty()) {
-        rect(v, px, full ? 628.f : 644.f, pw, 18, full ? kBg : kDock, 2);
-        text(v, px, full ? 642.f : 657.f, 12, playback_.state == NcmPlayback_Error ? kSelText : kMuted, st, pw);
+        rect(v, px, full ? 628.f : 644.f, pw, 18, nvg(full ? p.bg : p.dock), 2);
+        text(v, px, full ? 642.f : 657.f, 12, nvg(playback_.state == NcmPlayback_Error ? p.sel_text : p.muted), st, pw);
     }
 }
 void MusicView::paint_account(NVGcontext *v, const Snapshot &s) {
-    soft_shadow(v, 248, 112, 992, 372, 18, 22.f, 110);
-    glass_panel(v, 248, 112, 992, 372, 18, kPanel, kHairline);
+    const auto &p = palette();
+    soft_shadow(v, p, 248, 112, 992, 372, 18, 22.f, 110);
+    glass_panel(v, 248, 112, 992, 372, 18, nvg(p.panel), nvg(p.hairline));
     if (s.qr_url != qr_source_) {
         qr_source_ = s.qr_url; qr_.reset();
         if (!qr_source_.empty()) try {
@@ -1529,21 +1596,21 @@ void MusicView::paint_account(NVGcontext *v, const Snapshot &s) {
     }
     if (qr_) {
         const int n = qr_->getSize(); const float sc = 230.f / (n + 8);
-        soft_shadow(v, 302, 157, 230, 230, 14, 18.f, 120);
-        rect(v, 302, 157, 230, 230, nvgRGB(255, 255, 255), 14);
+        soft_shadow(v, p, 302, 157, 230, 230, 14, 18.f, 120);
+        glass_panel(v, 302, 157, 230, 230, 14, nvgRGB(255, 255, 255), nvg(p.hairline));
         for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x)
             if (qr_->getModule(x, y)) rect(v, 302 + (x + 4) * sc, 157 + (y + 4) * sc, sc + .1f, sc + .1f, nvgRGB(10, 10, 12));
     } else {
-        glass_panel(v, 302, 157, 230, 230, 14, kRaised, kHairline);
-        circle(v, 417, 256, 54, kSelBg);
-        circle(v, 417, 256, 26, kRed);
-        circle(v, 417, 256, 7, kPanel);
-        text(v, 336, 360, 15, kWhite, s.user_id ? "已登录网易云音乐" : "按 A 生成二维码", 190);
+        glass_panel(v, 302, 157, 230, 230, 14, nvg(p.control), nvg(p.hairline));
+        circle(v, 417, 256, 54, nvg(p.sel_bg));
+        circle(v, 417, 256, 26, nvg(p.red));
+        circle(v, 417, 256, 7, nvg(p.panel));
+        text(v, 336, 360, 15, nvg(p.ink), s.user_id ? "已登录网易云音乐" : "按 A 生成二维码", 190);
     }
-    text(v, 302, 428, 13, kMuted, s.qr_message.empty() ? "凭据仅加密保存在本地设备" : s.qr_message, 315);
-    text(v, 660, 162, 26, kWhite, s.user_id ? s.nickname : "登录网易云音乐", 540);
-    text(v, 660, 198, 15, kMuted, "使用手机网易云音乐 App 扫一扫", 540);
-    text(v, 660, 224, 15, kSubtle, "扫码后在手机端确认即可同步资料库", 540);
+    text(v, 302, 428, 13, nvg(p.muted), s.qr_message.empty() ? "凭据仅加密保存在本地设备" : s.qr_message, 315);
+    text(v, 660, 162, 26, nvg(p.ink), s.user_id ? s.nickname : "登录网易云音乐", 540);
+    text(v, 660, 198, 15, nvg(p.muted), "使用手机网易云音乐 App 扫一扫", 540);
+    text(v, 660, 224, 15, nvg(p.subtle), "扫码后在手机端确认即可同步资料库", 540);
     const std::string names[] = {s.qr_url.empty() ? (s.user_id ? "扫码添加账号" : "生成登录二维码") : "刷新登录二维码",
                                  "管理已保存账号（" + std::to_string(s.accounts.size()) + "）", "每日签到"};
     for (int i = 0; i < account_rows(s); ++i) {
@@ -1551,10 +1618,11 @@ void MusicView::paint_account(NVGcontext *v, const Snapshot &s) {
         button(v, r.x, r.y, r.w, names[i], i == 0);
         if (region_ == ui::Region::Content && selection_ == i) focus_ring(v, r, 11);
     }
-    text(v, 660, 456, 13, kSubtle, s.qr_url.empty() ? "支持多账号本地快速切换" : "按 B 取消扫码，当前登录状态不受影响", 540);
-    text(v, 248, 532, 14, kMuted, s.user_id ? "你的歌单、收藏与红心曲目已实时同步。" : "登录后可访问私人 FM、每日推荐与无损音质。", 992);
+    text(v, 660, 456, 13, nvg(p.subtle), s.qr_url.empty() ? "支持多账号本地快速切换" : "按 B 取消扫码，当前登录状态不受影响", 540);
+    text(v, 248, 532, 14, nvg(p.muted), s.user_id ? "你的歌单、收藏与红心曲目已实时同步。" : "登录后可访问私人 FM、每日推荐与无损音质。", 992);
 }
 void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
+    const auto &p = palette();
     if (ota_) {
         const auto ctrls = headers(s);
         for (int i = 0; i < int(ctrls.size()); ++i) {
@@ -1570,10 +1638,10 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
         std::string ota_line = std::string("v" CLOUDTUNE_VERSION) +
                                (auto_ota_ ? " · 自动更新已开启" : " · 自动更新已关闭");
         if (!ost.message.empty()) ota_line += " · " + ost.message;
-        text(v, 344, 62, 13, kSubtle, ota_line, 676);
+        text(v, 344, 62, 13, nvg(p.subtle), ota_line, 676);
     }
     static constexpr const char *kNames[SettingsCount] = {
-        "账号管理", "播放音质", "网络代理", "AirPlay 1 接收", "性能提升模式", "屏幕常亮", "VIP 曲目标识", "停止播放", "退出应用"};
+        "账号管理", "播放音质", "网络代理", "AirPlay 1 接收", "性能提升模式", "屏幕常亮", "主题风格", "VIP 曲目标识", "停止播放", "退出应用"};
     std::string tool = airplay_state(airplay_);
     if (const auto nm = status_text(airplay_.name); !nm.empty()) tool += " · " + nm;
     const std::string perf_desc = performance_
@@ -1586,6 +1654,9 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
          : keep_awake_mode_ == KeepAwakeMode::Always ? "始终常亮 · 桌面预览（Switch 前台不自动休屏）"
          : playing_now                               ? "播放时常亮 · 桌面预览（播放中）"
                                                      : "播放时常亮 · 桌面预览（暂停后允许休屏）");
+    const std::string theme_desc = theme_mode_ == ui::ThemeMode::Light
+        ? "明亮 · 清爽浅色背景"
+        : "暗黑 · 深色背景（默认）";
     const bool vip_visible = vip_badge_visible(s);
     const std::string vip_desc =
         vip_badge_mode_ == ui::VipBadgeMode::AlwaysOn  ? "已开启 · 始终显示 VIP 标签"
@@ -1594,7 +1665,7 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
                                                        : "自动 · 当前开启（非会员默认）";
     const std::string desc[SettingsCount] = {
         s.nickname + " · 已保存 " + std::to_string(s.accounts.size()) + " 个账号",
-        quality_name(s.quality), s.proxy.empty() ? "直连" : s.proxy, tool, perf_desc, awake_desc, vip_desc,
+        quality_name(s.quality), s.proxy.empty() ? "直连" : s.proxy, tool, perf_desc, awake_desc, theme_desc, vip_desc,
         player_.background() ? "独立后台服务运行中" : player_.waiting_for_background() ? "后台连接中" : "前台音频引擎",
         player_.background() ? "退出后后台音乐继续播放" : player_.waiting_for_background() ? "后台尚未就绪" : "退出后前台播放将停止"};
     const auto perf_state = performance_ ? performance_->state() : PerformanceState{};
@@ -1603,7 +1674,8 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
         if (i < 0 || i >= SettingsCount) break;
         const auto r = ui::setting(slot);
         const bool foc = region_ == ui::Region::Content && selection_ == i;
-        glass_panel(v, r.x, r.y, r.w, r.h, 12, foc ? kRaised : kPanel, foc ? kHairlineStrong : kHairline);
+        glass_panel(v, r.x, r.y, r.w, r.h, 12, nvg(foc ? p.focus_fill : p.panel),
+                    nvg(foc ? p.hairline_strong : p.hairline));
         const bool active_airplay = i == AirplaySetting && airplay_.version == NCM_AIRPLAY_VERSION &&
                                     (airplay_.state == NcmAirplay_Ready || airplay_.state == NcmAirplay_Connected ||
                                      airplay_.state == NcmAirplay_Playing);
@@ -1618,10 +1690,10 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
         const bool show_dot = active_airplay || active_perf || restricted_perf ||
                               active_awake || unsupported_awake || active_vip;
         if (show_dot)
-            circle(v, 266, r.y + 27, 4.f, (restricted_perf || unsupported_awake || active_vip) ? kAmber : kMint);
-        text(v, show_dot ? 278.f : 270.f, r.y + 33, 17, kWhite, kNames[i], 250);
-        text(v, 548, r.y + 33, 15, i == ExitSetting && foc ? kSelText : kMuted, desc[i], 630);
-        text(v, 1204, r.y + 34, 22, kSubtle, "›", 20);
+            circle(v, 266, r.y + 27, 4.f, nvg((restricted_perf || unsupported_awake || active_vip) ? p.amber : p.mint));
+        text(v, show_dot ? 278.f : 270.f, r.y + 33, 17, nvg(p.ink), kNames[i], 250);
+        text(v, 548, r.y + 33, 15, nvg(i == ExitSetting && foc ? p.sel_text : p.muted), desc[i], 630);
+        text(v, 1204, r.y + 34, 22, nvg(p.subtle), "›", 20);
         if (foc) focus_ring(v, r, 12);
     }
     if (SettingsCount > ui::SettingsVisible) {
@@ -1629,35 +1701,36 @@ void MusicView::paint_settings(NVGcontext *v, const Snapshot &s) {
         const auto last_slot = ui::setting(ui::SettingsVisible - 1);
         const float h = last_slot.y + last_slot.h - top;
         const float th = std::max(24.f, h * ui::SettingsVisible / SettingsCount);
-        rect(v, 1256, top, 3, h, nvgRGBA(255, 255, 255, 16), 1.5f);
+        rect(v, 1256, top, 3, h, nvg(p.track_bg), 1.5f);
         rect(v, 1256, top + (h - th) * std::min(1.f, float(scroll_) / std::max(1, SettingsCount - ui::SettingsVisible)),
-             3, th, kMuted, 1.5f);
+             3, th, nvg(p.muted), 1.5f);
     }
 }
 void MusicView::paint_hints(NVGcontext *v, const Snapshot &s) {
-    rect(v, 0, ui::HintsTop, 1280, 56, kFooter);
-    line(v, 0, ui::HintsTop, 1280, ui::HintsTop, kHairline, 1.f);
+    const auto &p = palette();
+    rect(v, 0, ui::HintsTop, 1280, 56, nvg(p.footer));
+    line(v, 0, ui::HintsTop, 1280, ui::HintsTop, nvg(p.hairline), 1.f);
     auto hint = [&](float x, const std::string &key, const std::string &lbl, float w) {
         const bool single = key.size() == 1 || key == "−";
         const float kw = single ? 20.f : key.size() > 3 ? 48.f : 34.f;
         nvgBeginPath(v);
         if (single) nvgCircle(v, x + 10, 691, 10);
         else nvgRoundedRect(v, x, 681, kw, 20, 6);
-        nvgFillColor(v, nvgRGBA(255, 255, 255, 18)); nvgFill(v);
-        nvgStrokeColor(v, nvgRGBA(255, 255, 255, 50)); nvgStrokeWidth(v, 1.f); nvgStroke(v);
+        nvgFillColor(v, nvg(p.chip_bg)); nvgFill(v);
+        nvgStrokeColor(v, nvg(p.chip_rim)); nvgStrokeWidth(v, 1.f); nvgStroke(v);
         nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
         nvgFontSize(v, 11);
         const float tw = nvgTextBounds(v, 0, 0, key.c_str(), nullptr, nullptr);
-        text(v, x + std::max(2.f, (kw - tw) * .5f), 695.5f, 11, kWhite, key, kw);
-        text(v, x + kw + 8, 696, 13, kMuted, lbl, w);
+        text(v, x + std::max(2.f, (kw - tw) * .5f), 695.5f, 11, nvg(p.ink), key, kw);
+        text(v, x + kw + 8, 696, 13, nvg(p.muted), lbl, w);
     };
     const bool playing = playback_.state == NcmPlayback_Playing;
     hint(32, "A", player_open_ ? (playing ? "暂停" : "播放") : "选择", 52);
     hint(110, "B", player_open_ || s.collection ? "返回" : "导航", 52);
     hint(188, "X", s.page == Page::Settings && !player_open_ ? "显示" : "选项", 52);
     hint(266, "Y", playing ? "暂停" : "播放", 52);
-    if (player_open_) text(v, 366, 696, 13, kSubtle, airplay_source(playback_) ? "↑ ↓ 音量" : "← → 快进 10 秒   ↑ ↓ 音量", 282);
-    else if (s.page == Page::Settings) text(v, 366, 696, 12, kSubtle, "X 动效 / 画面范围 / 软件更新", 280);
+    if (player_open_) text(v, 366, 696, 13, nvg(p.subtle), airplay_source(playback_) ? "↑ ↓ 音量" : "← → 快进 10 秒   ↑ ↓ 音量", 282);
+    else if (s.page == Page::Settings) text(v, 366, 696, 12, nvg(p.subtle), "X 动效 / 画面范围 / 软件更新", 280);
     hint(696, "L/R", airplay_source(playback_) ? "切回云音乐" : "切歌", 106);
     hint(850, "ZL/ZR", "音量 ±", 88);
     hint(1008, "+", player_open_ ? "收起" : "正在播放", 100);
@@ -1666,6 +1739,7 @@ void MusicView::paint_hints(NVGcontext *v, const Snapshot &s) {
 void MusicView::paint_volume_hud(NVGcontext *v) {
     constexpr float kDuration = 1.8f;
     if (volume_hud_time_ >= kDuration) return;
+    const auto &p = palette();
     const float alpha = reduced_motion_
                             ? 1.f
                             : std::min(ease(volume_hud_time_, .10f), std::clamp((kDuration - volume_hud_time_) / .20f, 0.f, 1.f));
@@ -1678,21 +1752,21 @@ void MusicView::paint_volume_hud(NVGcontext *v) {
     const float unity_x = bx + bw * (1000.f / float(NCM_VOLUME_MAX));
     nvgSave(v);
     nvgGlobalAlpha(v, alpha);
-    soft_shadow(v, x, y, w, h, 14, 18.f, 140);
-    glass_panel(v, x, y, w, h, 14, kRaised, boosted ? nvgRGBA(250, 45, 72, 110) : kHairlineStrong);
+    soft_shadow(v, p, x, y, w, h, 14, 18.f, 140);
+    glass_panel(v, x, y, w, h, 14, nvg(p.focus_fill), nvg(boosted ? p.error_rim : p.hairline_strong));
     const std::string title = vol == 0 ? "静音" : boosted ? "音量增益" : "音量";
-    text(v, x + 16, y + 25, 13, boosted ? kSelText : kMuted, title, 88);
-    text(v, x + 108, y + 25, 12, kSubtle, "ZL −  ·  ZR +", 110);
+    text(v, x + 16, y + 25, 13, nvg(boosted ? p.sel_text : p.muted), title, 88);
+    text(v, x + 108, y + 25, 12, nvg(p.subtle), "ZL −  ·  ZR +", 110);
     const std::string pct = std::to_string(vol / 10) + "%";
     nvgFontFaceId(v, brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED));
     nvgFontSize(v, 15);
     const float pw = nvgTextBounds(v, 0, 0, pct.c_str(), nullptr, nullptr);
-    text(v, x + w - 16 - pw, y + 26, 15, boosted ? kSelText : kWhite, pct, 64);
-    rect(v, bx, by, bw, 5, nvgRGBA(255, 255, 255, 24), 2.5f);
-    rect(v, unity_x, by - 2.f, 1.5f, 9.f, nvgRGBA(255, 255, 255, 65), 0.75f);
-    if (base_ratio > 0) rect(v, bx, by, bw * base_ratio, 5, kWhite, 2.5f);
-    if (boosted) rect(v, unity_x, by, bw * (full_ratio - base_ratio), 5, kRed, 2.5f);
-    circle(v, bx + bw * full_ratio, by + 2.5f, 4.5f, boosted ? kRed : kWhite);
+    text(v, x + w - 16 - pw, y + 26, 15, nvg(boosted ? p.sel_text : p.ink), pct, 64);
+    rect(v, bx, by, bw, 5, nvg(p.track_bg), 2.5f);
+    rect(v, unity_x, by - 2.f, 1.5f, 9.f, nvg(p.track_tick), 0.75f);
+    if (base_ratio > 0) rect(v, bx, by, bw * base_ratio, 5, nvg(p.ink), 2.5f);
+    if (boosted) rect(v, unity_x, by, bw * (full_ratio - base_ratio), 5, nvg(p.red), 2.5f);
+    circle(v, bx + bw * full_ratio, by + 2.5f, 4.5f, nvg(boosted ? p.red : p.ink));
     nvgRestore(v);
 }
 void MusicView::draw(NVGcontext *v, float x, float y, float w, float h, brls::Style, brls::FrameContext *) {
@@ -1747,12 +1821,13 @@ void MusicView::draw(NVGcontext *v, float x, float y, float w, float h, brls::St
     const auto focus = std::to_string(int(region_)) + ":" + std::to_string(selection_) + ":" + std::to_string(nav_) + ":" +
                        std::to_string(header_) + ":" + std::to_string(transport_) + ":" + (player_open_ ? "player" : view_key_);
     if (last_focus_ != focus) { last_focus_ = focus; focus_time_ = 0; }
+    const auto &p = palette();
     const std::string notice = !s.error.empty() ? s.error : s.notice;
     if (notice != last_notice_) { last_notice_ = notice; notice_time_ = 0; }
-    nvgSave(v); rect(v, x, y, w, h, kBg);
+    nvgSave(v); rect(v, x, y, w, h, nvg(p.bg));
     const auto vp = ui::Viewport::fit(w, h, safe_scale_);
     nvgTranslate(v, x + vp.x, y + vp.y); nvgScale(v, vp.scale, vp.scale); nvgIntersectScissor(v, 0, 0, 1280, 720);
-    rect(v, 0, 0, 1280, 720, kBg); focus_target_ = {0, 0, 0, 0};
+    rect(v, 0, 0, 1280, 720, nvg(p.bg)); focus_target_ = {0, 0, 0, 0};
     if (!player_open_) paint_sidebar(v, s);
     nvgSave(v);
     const float enter = reduced_motion_ ? 1.f : ease(page_time_, player_open_ ? .24f : .20f);
@@ -1764,8 +1839,8 @@ void MusicView::draw(NVGcontext *v, float x, float y, float w, float h, brls::St
                                   : s.page == Page::Settings ? "音频、网络与系统偏好"
                                   : s.page == Page::Account ? "网易云音乐多账号同步"
                                   : s.subtitle;
-            text(v, 248, 66, 28, kWhite, kLabels[int(s.page)], 760);
-            text(v, 248, 90, 13, kMuted, sub, 900);
+            text(v, 248, 66, 28, nvg(p.ink), kLabels[int(s.page)], 760);
+            text(v, 248, 90, 13, nvg(p.muted), sub, 900);
         }
         if (s.page == Page::Account) paint_account(v, s);
         else if (s.page == Page::Settings) paint_settings(v, s);
@@ -1777,16 +1852,16 @@ void MusicView::draw(NVGcontext *v, float x, float y, float w, float h, brls::St
     if (!notice.empty() && notice_time_ < limit && !s.busy) {
         nvgSave(v);
         nvgGlobalAlpha(v, reduced_motion_ ? 1.f : std::min(ease(notice_time_, .14f), std::clamp((limit - notice_time_) / .16f, 0.f, 1.f)));
-        soft_shadow(v, 762, 26, 478, 52, 14, 18.f, 140);
-        glass_panel(v, 762, 26, 478, 52, 14, s.error.empty() ? kRaised : nvgRGB(42, 20, 26),
-                    s.error.empty() ? kHairlineStrong : nvgRGBA(250, 45, 72, 100));
-        rect(v, 770, 39, 3, 26, s.error.empty() ? kMint : kRed, 1.5f);
-        text(v, 784, 57, 14, s.error.empty() ? kWhite : nvgRGB(255, 204, 210), notice, 444);
+        soft_shadow(v, p, 762, 26, 478, 52, 14, 18.f, 140);
+        glass_panel(v, 762, 26, 478, 52, 14, nvg(s.error.empty() ? p.focus_fill : p.error_bg),
+                    nvg(s.error.empty() ? p.hairline_strong : p.error_rim));
+        rect(v, 770, 39, 3, 26, nvg(s.error.empty() ? p.mint : p.red), 1.5f);
+        text(v, 784, 57, 14, nvg(s.error.empty() ? p.ink : p.error_text), notice, 444);
         nvgRestore(v);
     } else if (s.busy && !player_open_) {
-        glass_panel(v, 1118, 36, 122, 34, 17, kPanel, kHairline);
-        circle(v, 1138, 53, 4, kRed);
-        text(v, 1152, 58, 13, kMuted, "加载中", 76);
+        glass_panel(v, 1118, 36, 122, 34, 17, nvg(p.panel), nvg(p.hairline));
+        circle(v, 1138, 53, 4, nvg(p.red));
+        text(v, 1152, 58, 13, nvg(p.muted), "加载中", 76);
     }
     paint_volume_hud(v);
     paint_hints(v, s);

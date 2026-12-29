@@ -37,6 +37,9 @@ class MusicView : public brls::View {
     }
     void set_vip_badge_mode(ui::VipBadgeMode mode);
     void set_keep_awake_mode(KeepAwakeMode mode);
+    void set_theme_mode(ui::ThemeMode mode);
+    void apply_borealis_theme();
+    const ui::ThemePalette &palette() const { return ui::theme_palette(theme_mode_); }
     void sync_keep_awake();
     void remember(const Snapshot &);
     void reconcile(const Snapshot &);
@@ -88,6 +91,7 @@ class MusicView : public brls::View {
     SwitchPerformance *performance_ = nullptr;
     bool performance_mode_ = true;
     KeepAwakeMode keep_awake_mode_ = KeepAwakeMode::WhilePlaying;
+    ui::ThemeMode theme_mode_ = ui::ThemeMode::Dark;
     ui::VipBadgeMode vip_badge_mode_ = ui::VipBadgeMode::Auto;
     bool auto_ota_ = true;
     bool boot_confirmed_ = false;

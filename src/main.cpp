@@ -65,7 +65,10 @@ int main(int argc, char **argv) {
 #endif
         brls::Application::createWindow("CloudTune NX");
         startup_trace(directory, "window_ok");
-        brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
+        brls::Application::getPlatform()->setThemeVariant(
+            runtime_prefs.theme_mode == netease::ui::ThemeMode::Light
+                ? brls::ThemeVariant::LIGHT
+                : brls::ThemeVariant::DARK);
         brls::Application::setGlobalQuit(false);
         brls::Application::setLimitedFPS(60);
         if (brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED) == brls::FONT_INVALID) {

@@ -2,6 +2,16 @@
 
 All notable changes to **CloudTune NX** are documented in this file.
 
+## [0.3.14] - 2026-12-29
+
+### Added
+- **明亮主题风格与「主题风格」设置选项（暗黑 / 明亮实时切换）**：
+  - 新增 Cupertino Daylight 明亮浅色主题（雪花白画布、纯白悬浮卡片、高对比度石墨文字与焦点框、银色拉丝黑胶唱盘外圈、暖金 VIP 标签，以及 Borealis 原生下拉菜单与对话框浅色主题同步），明暗双色板全部通过 WCAG 2.1 AA/AAA 对比度性质测试校验。
+  - 在「设置」页新增 **「主题风格」** 选项（默认保持 **暗黑**，可实时切换为 **明亮**），偏好持久化保存至 `ui.json`（`"theme_mode"`），并在启动创建窗口时直接套用已保存主题，消除首帧闪烁。
+
+### Fixed
+- **HTTPS 证书校验错误中文诊断提示**：将 libcurl 易造成误解的 `"SSL peer certificate or SSH remote key"` 原始提示替换为带设备当前 UTC 日期（`YYYY-MM-DD`）的中文排错说明（提示核对 Switch 系统日期时间、网络认证或代理设置），保持严格 TLS 证书与主机名校验。
+
 ## [0.3.13] - 2026-12-22
 
 ### Fixed

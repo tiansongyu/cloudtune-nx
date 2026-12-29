@@ -2,6 +2,8 @@
 #pragma once
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <string_view>
 
 namespace netease::ui {
 // Every painted control and touch target uses this same logical canvas.
@@ -96,8 +98,116 @@ constexpr VisibleRange visible_slice(size_t count, int scroll, int columns, int 
 inline Rect setting(int slot) {
     return {MainLeft, 110.f + slot * 64.f, 992, 54};
 }
-constexpr int SettingsCount = 9;
+constexpr int SettingsCount = 10;
 constexpr int SettingsVisible = 7;
+
+enum class ThemeMode { Dark = 0, Light = 1 };
+constexpr const char *theme_mode_id(ThemeMode mode) {
+    return mode == ThemeMode::Light ? "light" : "dark";
+}
+constexpr ThemeMode parse_theme_mode(std::string_view value) {
+    return value == "light" ? ThemeMode::Light : ThemeMode::Dark;
+}
+
+struct Rgba {
+    uint8_t r, g, b, a = 255;
+    constexpr Rgba with_alpha(uint8_t alpha) const { return {r, g, b, alpha}; }
+};
+
+// Semantic color system for Obsidian Acoustic (Dark) and Cupertino Daylight (Light).
+struct ThemePalette {
+    Rgba bg, sidebar, panel, focus_fill, control, dock, footer, modal_backdrop;
+    Rgba ink, muted, subtle, on_accent;
+    Rgba red, sel_text, sel_bg, sel_rim, playing_bg, playing_rim, mint, amber;
+    Rgba vip_bg, vip_rim, vip_text;
+    Rgba error_bg, error_rim, error_text;
+    Rgba hairline, hairline_strong, row_divider, dock_divider;
+    Rgba track_bg, track_tick, chip_bg, chip_rim, pill_glass;
+    Rgba focus_ring, focus_halo, press_flash;
+    Rgba banner_start, banner_end, banner_glow, banner_ring, banner_vignette, banner_bar_idle;
+    Rgba banner_cta_bg, banner_cta_fg;
+    Rgba cover_grad_start, cover_grad_end, cover_ring, cover_center;
+    Rgba turntable_bezel, turntable_bezel_rim, turntable_gimbal;
+    uint8_t turntable_shadow_alpha;
+    float shadow_scale;
+    float player_wash_alpha;
+};
+
+constexpr Rgba composite_over(Rgba fg, Rgba bg) {
+    const uint32_t a = fg.a, inv = 255u - a;
+    return {
+        static_cast<uint8_t>((fg.r * a + bg.r * inv + 127u) / 255u),
+        static_cast<uint8_t>((fg.g * a + bg.g * inv + 127u) / 255u),
+        static_cast<uint8_t>((fg.b * a + bg.b * inv + 127u) / 255u),
+        255,
+    };
+}
+
+inline constexpr ThemePalette kLightPalette{
+    /* bg, sidebar, panel, focus_fill, control, dock, footer, modal_backdrop */
+    {244, 244, 248}, {235, 235, 241}, {255, 255, 255}, {255, 255, 255},
+    {234, 234, 240}, {250, 250, 252}, {237, 237, 242}, {16, 18, 26, 108},
+    /* ink, muted, subtle, on_accent */
+    {20, 20, 25}, {86, 86, 98}, {102, 102, 114}, {255, 255, 255},
+    /* red, sel_text, sel_bg, sel_rim, playing_bg, playing_rim, mint, amber */
+    {226, 28, 58}, {196, 18, 48}, {226, 28, 58, 22}, {226, 28, 58, 64},
+    {226, 28, 58, 16}, {226, 28, 58, 56}, {24, 158, 56}, {196, 114, 0},
+    /* vip_bg, vip_rim, vip_text */
+    {245, 158, 11, 28}, {202, 114, 4, 132}, {146, 84, 0},
+    /* error_bg, error_rim, error_text */
+    {255, 242, 244}, {226, 28, 58, 112}, {164, 16, 40},
+    /* hairline, hairline_strong, row_divider, dock_divider */
+    {15, 18, 28, 20}, {15, 18, 28, 46}, {15, 18, 28, 14}, {15, 18, 28, 22},
+    /* track_bg, track_tick, chip_bg, chip_rim, pill_glass */
+    {15, 18, 28, 26}, {15, 18, 28, 72}, {15, 18, 28, 13}, {15, 18, 28, 42},
+    {255, 255, 255, 224},
+    /* focus_ring, focus_halo, press_flash */
+    {24, 24, 30, 238}, {24, 24, 30, 28}, {15, 18, 28, 18},
+    /* banner_start..banner_bar_idle, banner_cta_bg, banner_cta_fg */
+    {255, 238, 242}, {248, 247, 253}, {226, 28, 58, 30}, {226, 28, 58, 26},
+    {251, 242, 245, 220}, {15, 18, 28, 30}, {226, 28, 58}, {255, 255, 255},
+    /* cover_grad_start, cover_grad_end, cover_ring, cover_center */
+    {236, 236, 242}, {220, 220, 228}, {15, 18, 28, 22}, {255, 255, 255},
+    /* turntable_bezel, turntable_bezel_rim, turntable_gimbal */
+    {214, 214, 222}, {15, 18, 28, 42}, {224, 224, 232},
+    /* turntable_shadow_alpha, shadow_scale, player_wash_alpha */
+    56, 0.24f, 0.11f,
+};
+
+inline constexpr ThemePalette kDarkPalette{
+    /* bg, sidebar, panel, focus_fill, control, dock, footer, modal_backdrop */
+    {10, 10, 12}, {16, 16, 20}, {22, 22, 27}, {33, 33, 40},
+    {33, 33, 40}, {19, 19, 24}, {13, 13, 16}, {0, 0, 0, 178},
+    /* ink, muted, subtle, on_accent */
+    {245, 245, 247}, {152, 152, 162}, {104, 104, 114}, {255, 255, 255},
+    /* red, sel_text, sel_bg, sel_rim, playing_bg, playing_rim, mint, amber */
+    {228, 28, 56}, {255, 77, 100}, {250, 45, 72, 34}, {250, 45, 72, 62},
+    {250, 45, 72, 22}, {250, 45, 72, 54}, {50, 215, 75}, {255, 184, 77},
+    /* vip_bg, vip_rim, vip_text */
+    {255, 184, 77, 34}, {255, 184, 77, 138}, {255, 184, 77},
+    /* error_bg, error_rim, error_text */
+    {42, 20, 26}, {250, 45, 72, 100}, {255, 204, 210},
+    /* hairline, hairline_strong, row_divider, dock_divider */
+    {255, 255, 255, 18}, {255, 255, 255, 42}, {255, 255, 255, 10}, {255, 255, 255, 24},
+    /* track_bg, track_tick, chip_bg, chip_rim, pill_glass */
+    {255, 255, 255, 24}, {255, 255, 255, 60}, {255, 255, 255, 18}, {255, 255, 255, 50},
+    {255, 255, 255, 12},
+    /* focus_ring, focus_halo, press_flash */
+    {245, 245, 247, 245}, {255, 255, 255, 36}, {255, 255, 255, 24},
+    /* banner_start..banner_bar_idle, banner_cta_bg, banner_cta_fg */
+    {28, 20, 25}, {18, 18, 24}, {250, 45, 72, 48}, {255, 255, 255, 24},
+    {24, 19, 24, 210}, {255, 255, 255, 36}, {245, 245, 247}, {10, 10, 12},
+    /* cover_grad_start, cover_grad_end, cover_ring, cover_center */
+    {36, 36, 44}, {20, 20, 25}, {255, 255, 255, 22}, {10, 10, 12},
+    /* turntable_bezel, turntable_bezel_rim, turntable_gimbal */
+    {38, 38, 46}, {255, 255, 255, 58}, {40, 40, 48},
+    /* turntable_shadow_alpha, shadow_scale, player_wash_alpha */
+    200, 1.0f, 0.07f,
+};
+
+constexpr const ThemePalette &theme_palette(ThemeMode mode) {
+    return mode == ThemeMode::Light ? kLightPalette : kDarkPalette;
+}
 enum class VipBadgeMode { Auto, AlwaysOn, AlwaysOff };
 constexpr bool resolve_vip_badge(VipBadgeMode mode, bool account_vip) {
     return mode == VipBadgeMode::AlwaysOn || (mode == VipBadgeMode::Auto && !account_vip);

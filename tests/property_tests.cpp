@@ -892,6 +892,118 @@ void prop_10_keep_awake_and_settings_invariants() {
     std::cout << "PASS PROP_10 (Keep-Awake, Scrollable Settings & Visible Slice): " << total_steps
               << " state-machine steps + 500 scroll + 1000 slice + 200 TLS format trials\n";
 }
+
+// ============================================================================
+// PROP 11: Dark & Light Theme Palette WCAG Contrast, Alpha Compositing & Persistence
+//   - ThemeMode encoding round-trip + 500 randomized string totality trials
+//   - 500 randomized composite_over convex-combination & endpoint trials
+//   - Full mechanized WCAG 2.1 contrast invariant proof across Dark & Light palettes
+//   - 300 randomized ui.json runtime preference persistence round-trips
+// ============================================================================
+void prop_11_theme_palette_and_persistence_invariants() {
+    Rng rng(0x71E3EC0DE11ULL);
+    using namespace netease::ui;
+
+    // 11a. Encoding round-trip and arbitrary-input totality.
+    for (auto m : {ThemeMode::Dark, ThemeMode::Light}) {
+        check(parse_theme_mode(theme_mode_id(m)) == m, "ThemeMode string round-trip failed");
+    }
+    for (int i = 0; i < 500; ++i) {
+        std::string s;
+        const size_t len = static_cast<size_t>(rng.range(0, 12));
+        for (size_t k = 0; k < len; ++k)
+            s.push_back(static_cast<char>('a' + rng.range(0, 25)));
+        const auto parsed = parse_theme_mode(s);
+        check(parsed == (s == "light" ? ThemeMode::Light : ThemeMode::Dark),
+              "parse_theme_mode violated exact 'light' iff ThemeMode::Light law");
+    }
+
+    // 11b. 500 randomized alpha-compositing convex-combination trials.
+    for (int i = 0; i < 500; ++i) {
+        const Rgba fg{static_cast<uint8_t>(rng.range(0, 255)),
+                      static_cast<uint8_t>(rng.range(0, 255)),
+                      static_cast<uint8_t>(rng.range(0, 255)),
+                      static_cast<uint8_t>(i == 0 ? 0 : i == 1 ? 255 : rng.range(0, 255))};
+        const Rgba bg{static_cast<uint8_t>(rng.range(0, 255)),
+                      static_cast<uint8_t>(rng.range(0, 255)),
+                      static_cast<uint8_t>(rng.range(0, 255)), 255};
+        const Rgba out = composite_over(fg, bg);
+        check(out.a == 255, "composite_over must produce opaque output over opaque surface");
+        check(out.r >= std::min(fg.r, bg.r) && out.r <= std::max(fg.r, bg.r) &&
+                  out.g >= std::min(fg.g, bg.g) && out.g <= std::max(fg.g, bg.g) &&
+                  out.b >= std::min(fg.b, bg.b) && out.b <= std::max(fg.b, bg.b),
+              "composite_over violated channel convex-hull bound");
+        if (fg.a == 0)
+            check(out.r == bg.r && out.g == bg.g && out.b == bg.b,
+                  "composite_over alpha=0 must preserve background");
+        if (fg.a == 255)
+            check(out.r == fg.r && out.g == fg.g && out.b == fg.b,
+                  "composite_over alpha=255 must equal foreground");
+    }
+
+    // 11c. Mechanized WCAG 2.1 contrast and polarity proof across Dark & Light palettes.
+    auto rel_lum = [](Rgba c) {
+        auto ch = [](uint8_t v) {
+            const double u = v / 255.0;
+            return u <= 0.04045 ? u / 12.92 : std::pow((u + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b);
+    };
+    auto contrast = [&](Rgba a, Rgba b) {
+        const double la = rel_lum(a), lb = rel_lum(b);
+        return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+    };
+    check(rel_lum(theme_palette(ThemeMode::Dark).bg) < 0.02 &&
+              rel_lum(theme_palette(ThemeMode::Light).bg) > 0.80,
+          "Dark and Light canvas backgrounds must have distinct luminance polarity");
+    for (auto mode : {ThemeMode::Dark, ThemeMode::Light}) {
+        const auto &p = theme_palette(mode);
+        for (auto surf : {p.bg, p.sidebar, p.panel, p.focus_fill, p.control, p.dock, p.footer}) {
+            check(contrast(p.ink, surf) >= 11.0, "Primary ink failed WCAG AAA contrast invariant");
+            check(contrast(p.muted, surf) >= 4.5, "Muted text failed WCAG AA contrast invariant");
+            check(contrast(p.focus_ring, surf) >= 11.0,
+                  "Focus ring failed visibility invariant against surface");
+        }
+        for (auto surf : {p.bg, p.sidebar, p.panel, p.dock}) {
+            check(contrast(p.subtle, surf) >= 3.0, "Subtle caption failed legibility invariant");
+            check(contrast(p.sel_text, surf) >= 4.5, "Accent text failed WCAG AA contrast invariant");
+            check(contrast(p.sel_text, composite_over(p.sel_bg, surf)) >= 4.2,
+                  "Selected nav/row text failed contrast over active selection fill");
+            check(contrast(p.ink, composite_over(p.playing_bg, surf)) >= 10.0,
+                  "Playing row ink failed contrast over playing tint");
+            check(contrast(p.vip_text, composite_over(p.vip_bg, surf)) >= 4.5,
+                  "VIP badge text failed WCAG AA over composited badge fill");
+        }
+        check(contrast(p.on_accent, p.red) >= 4.5,
+              "Primary CTA button text failed WCAG AA contrast");
+        check(contrast(p.banner_cta_fg, p.banner_cta_bg) >= 4.5,
+              "Discover hero CTA pill failed WCAG AA contrast");
+        check(contrast(p.error_text, p.error_bg) >= 7.0,
+              "Error toast text failed WCAG AAA contrast");
+    }
+
+    // 11d. 300 randomized runtime preference persistence round-trips via ui.json.
+    TempDir tmp("theme-prop");
+    for (int i = 0; i < 300; ++i) {
+        const bool perf = rng.coin();
+        const auto awake = static_cast<netease::KeepAwakeMode>(rng.range(0, 2));
+        const auto theme = rng.coin() ? ThemeMode::Light : ThemeMode::Dark;
+        netease::Json doc{
+            {"reduced_motion", rng.coin()},
+            {"safe_scale", 0.9f + 0.05f * static_cast<float>(rng.range(0, 2))},
+            {"performance_mode", perf},
+            {"keep_awake_mode", netease::keep_awake_mode_id(awake)},
+            {"theme_mode", theme_mode_id(theme)},
+        };
+        netease::storage::write_file((tmp.path / "ui.json").string(), doc.dump(2));
+        const auto loaded = netease::load_runtime_preferences(tmp.path.string());
+        check(loaded.performance_mode == perf && loaded.keep_awake_mode == awake &&
+                  loaded.theme_mode == theme,
+              "load_runtime_preferences failed multi-preference round-trip");
+    }
+    std::cout << "PASS PROP_11 (Dark & Light Theme WCAG Contrast & Persistence): "
+              << "500 parse + 500 composite + full WCAG surface matrix + 300 persistence trials\n";
+}
 } // namespace
 
 int main() {
@@ -906,6 +1018,7 @@ int main() {
         prop_08_airplay_and_crypto();
         prop_09_vip_badge_invariants();
         prop_10_keep_awake_and_settings_invariants();
+        prop_11_theme_palette_and_persistence_invariants();
         std::cout << "ALL property-core checks passed!\n";
         return 0;
     } catch (const std::exception &e) {

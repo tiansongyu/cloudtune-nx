@@ -145,6 +145,12 @@ struct MusicViewTestAccess {
     static void set_keep_awake_mode(MusicView &v, KeepAwakeMode mode) {
         v.set_keep_awake_mode(mode);
     }
+    static ui::ThemeMode theme_mode(const MusicView &v) {
+        return v.theme_mode_;
+    }
+    static void set_theme_mode(MusicView &v, ui::ThemeMode mode) {
+        v.set_theme_mode(mode);
+    }
     static void set_playback_state(MusicView &v, uint32_t state) {
         v.playback_.state = state;
         v.sync_keep_awake();
@@ -763,8 +769,53 @@ static void controller_checks(MusicView &v, Model &m, const std::string &assets)
                     awake_ipc == std::vector<bool>({true, false, true, false}),
                 "Restoring WhilePlaying while paused must release Switch wake lock");
     }
-    // Activating Settings row 6 opens the native 3-option VIP dropdown.
+    // Theme defaults to Dark; activating Settings row 6 opens its 2-option dropdown and syncs Borealis.
+    require(MusicViewTestAccess::theme_mode(v) == ui::ThemeMode::Dark &&
+                brls::Application::getThemeVariant() == brls::ThemeVariant::DARK,
+            "Theme mode must default to Dark and sync Borealis ThemeVariant::DARK");
     MusicViewTestAccess::set_focus(v, 6);
+    v.activate();
+    brls::Application::popActivity(brls::TransitionAnimation::NONE);
+    MusicViewTestAccess::set_theme_mode(v, ui::ThemeMode::Light);
+    require(MusicViewTestAccess::theme_mode(v) == ui::ThemeMode::Light &&
+                brls::Application::getThemeVariant() == brls::ThemeVariant::LIGHT &&
+                m.snapshot().notice == "主题风格已切换为明亮",
+            "Switching to Light theme must update Borealis variant and report feedback");
+    {
+        const auto rt = load_runtime_preferences(m.directory());
+        require(rt.theme_mode == ui::ThemeMode::Light,
+                "Startup runtime preferences must load persisted Light theme");
+        Player reload_player(m.directory());
+        MusicView reloaded(m, reload_player);
+        require(MusicViewTestAccess::theme_mode(reloaded) == ui::ThemeMode::Light &&
+                    brls::Application::getThemeVariant() == brls::ThemeVariant::LIGHT,
+                "Light theme preference must persist across MusicView reload");
+        auto *vg_light = brls::Application::getNVGContext();
+        for (const auto *sc : {"discover", "collection", "settings", "account"}) {
+            const auto light_snap = fixture(sc, assets);
+            MusicViewTestAccess::freeze(reloaded, light_snap, false);
+            nvgBeginFrame(vg_light, 1280, 720, 1);
+            reloaded.draw(vg_light, 0, 0, 1280, 720, brls::getStyle(), nullptr);
+            nvgEndFrame(vg_light);
+        }
+        MusicViewTestAccess::freeze(reloaded, fixture("discover", assets), true);
+        nvgBeginFrame(vg_light, 1280, 720, 1);
+        reloaded.draw(vg_light, 0, 0, 1280, 720, brls::getStyle(), nullptr);
+        nvgEndFrame(vg_light);
+    }
+    MusicViewTestAccess::set_theme_mode(v, ui::ThemeMode::Dark);
+    require(MusicViewTestAccess::theme_mode(v) == ui::ThemeMode::Dark &&
+                brls::Application::getThemeVariant() == brls::ThemeVariant::DARK &&
+                m.snapshot().notice == "主题风格已切换为暗黑",
+            "Restoring Dark theme must sync Borealis variant and report feedback");
+    {
+        Player reload_player(m.directory());
+        MusicView reloaded(m, reload_player);
+        require(MusicViewTestAccess::theme_mode(reloaded) == ui::ThemeMode::Dark,
+                "Dark theme preference must persist across MusicView reload");
+    }
+    // Activating Settings row 7 opens the native 3-option VIP dropdown.
+    MusicViewTestAccess::set_focus(v, 7);
     v.activate();
     brls::Application::popActivity(brls::TransitionAnimation::NONE);
     // Explicitly override AlwaysOff -> persists and hides even for non-VIP accounts.
@@ -871,7 +922,7 @@ static void controller_checks(MusicView &v, Model &m, const std::string &assets)
 int main(int argc, char **argv) try {
     bool check = false, check_content = false;
     int frame_limit = 0;
-    std::string scene = "discover", assets = "build/validation/ui-redesign/assets";
+    std::string scene = "discover", assets = "build/validation/ui-redesign/assets", theme_arg = "dark";
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--check")
             check = true;
@@ -881,6 +932,8 @@ int main(int argc, char **argv) try {
             frame_limit = std::stoi(argv[++i]);
         else if (std::string(argv[i]) == "--scene" && i + 1 < argc)
             scene = argv[++i];
+        else if (std::string(argv[i]) == "--theme" && i + 1 < argc)
+            theme_arg = argv[++i];
         else if (std::string(argv[i]) == "--assets" && i + 1 < argc)
             assets = argv[++i];
     }
@@ -911,6 +964,8 @@ int main(int argc, char **argv) try {
         }
         const auto s = fixture(scene, assets);
         ModelTestAccess::set(model, s);
+        if (!check && !check_content && ui::parse_theme_mode(theme_arg) == ui::ThemeMode::Light)
+            MusicViewTestAccess::set_theme_mode(*view, ui::ThemeMode::Light);
         MusicViewTestAccess::freeze(*view, s,
                                     scene == "player" || scene == "airplay" || scene == "modal");
         if (scene == "airplay")
